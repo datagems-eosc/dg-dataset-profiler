@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from dataset_profiler.routes.add_routes import initialize_routes
 from dataset_profiler.job_manager import ray_client
+from dataset_profiler.version import APP_VERSION
 
 # NOTE: We deliberately do NOT call ray.init() at import time. The Ray head is
 # memory capped and may be unavailable when this process starts; a failed
@@ -17,7 +18,7 @@ from dataset_profiler.job_manager import ray_client
 RAY_ADDRESS = ray_client.RAY_ADDRESS
 
 app = FastAPI(
-    version="0.0.1",
+    version=APP_VERSION,
     root_path=os.getenv("BASE_URL", ""),
     openapi_url="/openapi.json",
     docs_url="/swagger",
@@ -28,7 +29,7 @@ logger.info(
     "Starting Dataset Profiler Service",
     root_path=os.getenv("BASE_URL", ""),
     ray_address=RAY_ADDRESS,
-    version="0.0.1",
+    version=APP_VERSION,
 )
 
 # app.add_middleware(

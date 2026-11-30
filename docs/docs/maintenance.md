@@ -36,10 +36,11 @@ rather than as a non-200 status:
 curl -X GET "https://{host}/monitoring/health-check"
 ```
 
-Expected response:
+Expected response (`version` is the running release, the image tag; `dev` when run locally):
 ```json
 {
   "status": "healthy",
+  "version": "v1.0.0",
   "redis": {
     "status": "healthy",
     "message": "Connected to Redis server successfully."

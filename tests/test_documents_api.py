@@ -593,3 +593,19 @@ def test_the_task_caches_a_good_conversion(redis, converted):
     answer = document_job.convert_and_cache("/s3/dataset/x/a.pdf", "quality", "key-1", FILE_A)
     assert answer["result"]["markdown"] == "# a.pdf Μαθηματικά"
     assert ConvertResult.model_validate_json(redis.values["key-1"]).mode == ConversionMode.QUALITY
+
+
+# --- environment hosts are configuration, not code ----------------------------------
+
+def test_a_missing_issuer_is_503_not_a_built_in_realm(client, monkeypatch):
+    monkeypatch.delenv("OIDC_ISSUER_URL")
+    response = client.post("/documents/convert", headers=auth(), json={"fileObjectIds": [FILE_B]})
+    assert response.status_code == 503
+    assert "not configured" in response.json()["detail"]
+
+
+def test_a_missing_moma_url_is_503_not_a_built_in_host(client, monkeypatch):
+    monkeypatch.delenv("MOMA_API_URL")
+    response = client.post("/documents/convert", headers=auth(), json={"fileObjectIds": [FILE_B]})
+    assert response.status_code == 503
+    assert "MoMa" in response.json()["detail"]

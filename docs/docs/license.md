@@ -61,7 +61,7 @@ DataGEMS is a Research and Innovation Action funded by the European Union under 
 If you use the Dataset Profiler service in your research, please cite it as follows:
 
 ```
-DataGEMS EOSC. (2023). Dataset Profiler. GitHub. https://github.com/datagems-eosc/dataset-profiler
+DataGEMS EOSC. (2023). Dataset Profiler. GitHub. https://github.com/datagems-eosc/dg-dataset-profiler
 ```
 
 BibTeX:
@@ -72,7 +72,7 @@ BibTeX:
   title = {Dataset Profiler},
   year = {2023},
   publisher = {GitHub},
-  url = {https://github.com/datagems-eosc/dataset-profiler}
+  url = {https://github.com/datagems-eosc/dg-dataset-profiler}
 }
 ```
 
@@ -80,5 +80,5 @@ BibTeX:
 
 For questions regarding the license or usage of the Dataset Profiler service, please contact:
 
-- GitHub: [https://github.com/datagems-eosc/dataset-profiler](https://github.com/datagems-eosc/dataset-profiler)
+- GitHub: [https://github.com/datagems-eosc/dg-dataset-profiler](https://github.com/datagems-eosc/dg-dataset-profiler)
 - Email: [contact@datagems.eu](mailto:contact@datagems.eu)

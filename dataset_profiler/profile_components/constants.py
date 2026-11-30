@@ -51,6 +51,9 @@ REFERENCES_TEMPLATE = {
     "transform": "cr:transform",
     "access": "dg:access",
     "uploadedBy": "dg:uploadedBy",
+    # Dataset-level "contentSize" keeps falling through "@vocab" to
+    # sc:contentSize, the term the files use for their own size.
+    "encodingFormats": "dg:encodingFormats",
     "statistics": "dg:statistics",
     "semanticType": "dg:semanticType",
     "doi": "dg:doi",

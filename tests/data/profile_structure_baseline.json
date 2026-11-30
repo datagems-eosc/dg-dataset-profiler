@@ -2348,6 +2348,9 @@
     "$.@context.doi": [
       "string"
     ],
+    "$.@context.encodingFormats": [
+      "string"
+    ],
     "$.@context.examples": [
       "string"
     ],
@@ -2552,6 +2555,9 @@
     "$.conformsTo": [
       "string"
     ],
+    "$.contentSize": [
+      "number"
+    ],
     "$.country": [
       "string"
     ],
@@ -2643,6 +2649,12 @@
       "string"
     ],
     "$.doi": [
+      "string"
+    ],
+    "$.encodingFormats": [
+      "array"
+    ],
+    "$.encodingFormats[]": [
       "string"
     ],
     "$.fieldOfScience": [

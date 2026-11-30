@@ -60,6 +60,7 @@ The profiles are in JSON-LD format and extend the [Croissant Metadata Schema](ht
     "transform": "cr:transform",
     "access": "dg:access",
     "uploadedBy": "dg:uploadedBy",
+    "encodingFormats": "dg:encodingFormats",
     "statistics": "dg:statistics",
     "semanticType": "dg:semanticType",
     "doi": "dg:doi",
@@ -122,6 +123,14 @@ The profiles are in JSON-LD format and extend the [Croissant Metadata Schema](ht
   "access": "",
   "status": "loaded",
   "uploadedBy": "ADMIN",
+  "contentSize": 2791359,
+  "encodingFormats": [
+    "application/pdf",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "text/csv",
+    "text/plain",
+    "text/sql"
+  ],
   "distribution": [
     {
       "@type": "cr:FileSet",
@@ -6211,6 +6220,7 @@ What differs from a CSV record set:
     "transform": "cr:transform",
     "access": "dg:access",
     "uploadedBy": "dg:uploadedBy",
+    "encodingFormats": "dg:encodingFormats",
     "statistics": "dg:statistics",
     "semanticType": "dg:semanticType",
     "doi": "dg:doi",
@@ -6281,6 +6291,10 @@ What differs from a CSV record set:
   "access": "",
   "status": "loaded",
   "uploadedBy": "ADMIN",
+  "contentSize": 3391,
+  "encodingFormats": [
+    "application/json"
+  ],
   "distribution": [
     {
       "@type": "cr:FileObject",
@@ -6831,6 +6845,22 @@ What differs from a CSV record set:
   ]
 }
 ```
+
+## Dataset size and file formats
+
+The Dataset node carries two totals over the dataset's files, so a dataset can be listed with its
+size and file types without reading its `distribution`:
+
+- `contentSize`: the sum, in bytes, of the `contentSize` of its `cr:FileObject`s, as a number.
+  `null` when no file has a size, as in a dataset made only of database tables. Unlike the
+  `contentSize` of a file, it has no `" B"` suffix.
+- `encodingFormats`: the distinct `encodingFormat` values of those files, sorted. `[]` when the
+  dataset has no files. Database tables add `text/sql`.
+
+Files inside a `cr:FileSet` are counted once, through their own FileObjects, and the FileSet is not
+added on top. A sheet of a workbook is part of a file, so it is not counted. Both totals are in the
+light profile as well as the heavy one. `encodingFormats` is `dg:encodingFormats`. `contentSize`
+keeps the IRI that the files' `contentSize` has, `sc:contentSize`.
 
 ## Semantic types and data quality
 

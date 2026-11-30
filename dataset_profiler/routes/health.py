@@ -3,6 +3,7 @@ from fastapi import APIRouter
 from dataset_profiler.job_manager.job_storing import redis_health_check
 from dataset_profiler.job_manager.ray_client import health_status as ray_health_status
 from dataset_profiler.configs.config_logging import logger
+from dataset_profiler.version import APP_VERSION
 
 router = APIRouter(
     prefix=f"/monitoring",
@@ -42,6 +43,7 @@ async def check_health() -> dict:
     A status report containing health information for each dependency plus an
     overall status:
     * status: "healthy" if all dependencies are healthy, otherwise "degraded"
+    * version: the running release (the image tag, e.g. "v1.0.0"; "dev" when run locally)
     * redis: Status and connection details
     * ray: Status and cluster information
 
@@ -49,6 +51,7 @@ async def check_health() -> dict:
     ```json
     {
         "status": "degraded",
+        "version": "v1.0.0",
         "redis": {
             "status": "healthy",
             "message": "Connected to Redis server successfully."
@@ -73,6 +76,7 @@ async def check_health() -> dict:
     )
     status_report = {
         "status": overall,
+        "version": APP_VERSION,
         "redis": redis_status,
         "ray": ray_status,
     }

@@ -1,5 +1,9 @@
 FROM rayproject/ray:2.50.0-py311 AS base
 
+# The release tag, reported by /monitoring/health-check (set by docker-publish.yml).
+ARG APP_VERSION=dev
+ENV APP_VERSION=${APP_VERSION}
+
 USER root
 # Tesseract OCRs PDF pages without a text layer (document_processing.light_extraction).
 # More languages: add tesseract-ocr-<lang> here and set DOCUMENT_OCR_LANGUAGE (e.g. eng+deu+fra).

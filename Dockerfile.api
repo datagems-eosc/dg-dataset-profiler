@@ -1,5 +1,9 @@
 FROM python:3.11-slim-bookworm
 
+# The release tag, reported by /monitoring/health-check (set by docker-publish.yml).
+ARG APP_VERSION=dev
+ENV APP_VERSION=${APP_VERSION}
+
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates
 ADD https://astral.sh/uv/install.sh /uv-installer.sh
 RUN sh /uv-installer.sh && rm /uv-installer.sh

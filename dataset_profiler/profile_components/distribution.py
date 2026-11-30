@@ -1,5 +1,6 @@
 import mimetypes
 import os
+import re
 import uuid
 from pathlib import Path
 
@@ -155,6 +156,41 @@ def get_distribution_of_file_object(
     )
     distribution.is_minimal = not supported
     return distribution
+
+
+_CONTENT_SIZE_PATTERN = re.compile(r"\s*(\d+)\s*B\s*")
+
+
+def content_size_bytes(value) -> int | None:
+    """Bytes in a contentSize such as ``"2010494 B"``; None when it holds no size."""
+    match = _CONTENT_SIZE_PATTERN.fullmatch(str(value)) if value is not None else None
+    return int(match.group(1)) if match else None
+
+
+def dataset_file_totals(distributions: list[dict]) -> dict:
+    """``contentSize`` and ``encodingFormats`` of the Dataset node.
+
+    Taken over the files of the dataset, i.e. its ``cr:FileObject``
+    distributions, top-level or inside a file set. A FileObject contained in
+    another FileObject (a sheet of a workbook) is part of a file, not a file,
+    and is left out. Database tables are FileObjects without a size: they add
+    ``text/sql`` to the formats and nothing to the size.
+
+    ``contentSize`` is the total in bytes, or None when no file has a size;
+    ``encodingFormats`` the distinct formats, sorted, ``[]`` without files.
+    ``scripts/backfill_profiles.py`` applies the same rule to stored graphs.
+    """
+    file_object_ids = {d.get("@id") for d in distributions if d.get("@type") == "cr:FileObject"}
+    files = [
+        d for d in distributions
+        if d.get("@type") == "cr:FileObject"
+        and (d.get("containedIn") or {}).get("@id") not in file_object_ids
+    ]
+    sizes = [size for size in (content_size_bytes(f.get("contentSize")) for f in files) if size is not None]
+    return {
+        "contentSize": sum(sizes) if sizes else None,
+        "encodingFormats": sorted({f["encodingFormat"] for f in files if f.get("encodingFormat")}),
+    }
 
 
 class DistributionDatabaseConnection:

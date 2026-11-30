@@ -61,7 +61,7 @@
     a owl:Ontology ;
     dct:title          "DataGEMS Croissant Extension Vocabulary"@en ;
     rdfs:label         "DataGEMS Croissant Extension"@en ;
-    owl:versionInfo    "0.5.0" ;
+    owl:versionInfo    "0.6.0" ;
     rdfs:comment       """A lightweight RDFS/OWL vocabulary that extends the MLCommons Croissant
 specification (which itself extends schema.org Dataset) with the metadata produced by the
 DataGEMS dataset profiler: dataset-level provenance and governance, per-column descriptive
@@ -192,6 +192,23 @@ dg:country
 because schema.org has no bare "country" property -- only compounds such as sc:countryOfOrigin and
 sc:addressCountry, neither of which fits a dataset-level code."""@en ;
     rdfs:seeAlso sc:countryOfOrigin .
+
+dg:encodingFormats
+    a rdf:Property, owl:DatatypeProperty ;
+    rdfs:domain  sc:Dataset ;
+    rdfs:range   xsd:string ;
+    rdfs:label   "encoding formats"@en ;
+    rdfs:comment """The distinct MIME types (sc:encodingFormat) of the dataset's files, sorted; empty
+when the dataset has no files. The files are its cr:FileObject distributions, top-level or inside
+a cr:FileSet; a FileObject contained in another FileObject, such as a sheet of a workbook, is part
+of a file and is not counted. Database tables count, with "text/sql". Repeated, one value per
+format. Lets a dataset be filtered or labelled by file type without reading its distribution.
+
+Its companion, the dataset's total size, needs no term of its own: the profiler puts the same
+"contentSize" key on the sc:Dataset, which expands to sc:contentSize like the contentSize of each
+file. On the dataset the value is a number, the sum in bytes of the contentSize of those files, and
+null when none of them has a size (database tables have none)."""@en ;
+    rdfs:seeAlso sc:encodingFormat , sc:contentSize .
 
 #################################################################
 #  Field statistics link   (domain: cr:Field)

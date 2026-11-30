@@ -27,7 +27,6 @@ from dataset_profiler.configs.config_logging import logger
 from dataset_profiler.document_processing.service import max_pages
 from dataset_profiler.utilities import file_sha256
 
-DEFAULT_MOMA_API_URL = "https://datagems-dev.scayle.es/moma2/v1"
 DEFAULT_S3_MOUNT = "/s3"
 MOMA_TIMEOUT_SECONDS = 30
 # Header DataGEMS services use to log a request under one id across services.
@@ -56,7 +55,12 @@ class ResolvedFile:
 
 
 def moma_api_url() -> str:
-    return (os.environ.get("MOMA_API_URL") or DEFAULT_MOMA_API_URL).rstrip("/")
+    """MoMa's base URL for this environment, set by the deploy repo (no default)."""
+    url = os.environ.get("MOMA_API_URL")
+    if not url:
+        logger.error("MOMA_API_URL is not set, FileObjects cannot be looked up")
+        raise FileObjectError(503, "The service is not configured to reach MoMa")
+    return url.rstrip("/")
 
 
 def s3_mount() -> str:

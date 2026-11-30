@@ -25,6 +25,7 @@ from dataset_profiler.profile_components.distribution import (
     get_distribution_of_database_connection,
     get_distributions_of_tables_in_db, get_file_objects_of_file_set,
     get_original_format,
+    dataset_file_totals,
 )
 from dataset_profiler.profile_components.record_set.csv.csv_record_set import CSVRecordSet
 from dataset_profiler.profile_components.record_set.db.db_distribution import (
@@ -255,12 +256,12 @@ class DatasetProfile:
             self.distributions = self.extract_distributions()
         # Unsupported file types are listed here too -- see
         # `get_distribution_of_file_object` -- they just carry no record set.
+        distributions = [distribution.to_dict() for distribution in self.distributions]
         return {
             "@context": {**CONTEXT_TEMPLATE, **REFERENCES_TEMPLATE},
             **self.dataset_top_level.to_dict(),
-            "distribution": [
-                distribution.to_dict() for distribution in self.distributions
-            ],
+            **dataset_file_totals(distributions),
+            "distribution": distributions,
         }
 
     def to_dict(self):
@@ -281,12 +282,15 @@ class DatasetProfile:
                 record_set_list.extend(record_set.to_dict())
             else:
                 record_set_list.append(record_set.to_dict())
+        distributions = [distribution.to_dict() for distribution in self.distributions]
+        for record_set in self.record_sets:
+            if record_set.inject_distribution:
+                distributions.append(record_set.inject_distribution)
         profile_dict = {
             "@context": {**CONTEXT_TEMPLATE, **REFERENCES_TEMPLATE},
             **self.dataset_top_level.to_dict(),
-            "distribution": [
-                distribution.to_dict() for distribution in self.distributions
-            ],
+            **dataset_file_totals(distributions),
+            "distribution": distributions,
             "recordSet": record_set_list,
         }
 
@@ -297,10 +301,6 @@ class DatasetProfile:
         #     profile_dict["distribution"].extend(
         #         get_added_distributions(profile_dict["recordSet"], db_id, file_obj_id)
         #     )
-
-        for record_set in self.record_sets:
-            if record_set.inject_distribution:
-                profile_dict["distribution"].append(record_set.inject_distribution)
 
         return profile_dict
 

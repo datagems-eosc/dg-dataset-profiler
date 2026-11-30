@@ -1,14 +1,14 @@
 # dataset-profiler
 
 Repository of the dataset-profiler DataGEMS service
-https://datagems-eosc.github.io/dataset-profiler/
+https://datagems-eosc.github.io/dg-dataset-profiler/
 
 ## Getting started with your project
 
 ### 1. Clone the repository
 
 ```bash
-git clone git@github.com:datagems-eosc/dataset-profiler.git
+git clone git@github.com:datagems-eosc/dg-dataset-profiler.git
 ```
 
 ### 2. Set Up Your Development Environment
@@ -39,7 +39,7 @@ ENABLE_DOCUMENT_LLM=true                 # false to skip
 DOCUMENT_LLM_MODEL=qwen3.8-flash-next    # default
 ```
 
-They appear on the document's record set as `keywords` / `summary` (MoMa) and on its `files` entry as `keywords` / `description` (CDD). See the [Document Keywords & Summaries docs](https://datagems-eosc.github.io/dataset-profiler/document-descriptions/) for details.
+They appear on the document's record set as `keywords` / `summary` (MoMa) and on its `files` entry as `keywords` / `description` (CDD). See the [Document Keywords & Summaries docs](https://datagems-eosc.github.io/dg-dataset-profiler/document-descriptions/) for details.
 
 ## JSON Profiling
 
@@ -50,7 +50,7 @@ ENABLE_JSON_RECORD_SETS=true          # false keeps JSON out of the MoMa profile
 JSON_LLM_MAX_FILES_PER_FOLDER=20      # JSON files per folder that get the LLM enrichments
 ```
 
-See the [JSON Profiling docs](https://datagems-eosc.github.io/dataset-profiler/json-profiling/) for details.
+See the [JSON Profiling docs](https://datagems-eosc.github.io/dg-dataset-profiler/json-profiling/) for details.
 
 ## Data Quality Detection (opt-in)
 
@@ -63,4 +63,4 @@ ENABLE_DATA_QUALITY=true
 DATA_QUALITY_LLM_PROVIDER=scayle   # or bedrock
 ```
 
-Detected errors are embedded per record set in the generated profiles under `dataQuality` (Croissant) / `data_quality` (CDD). See the [Data Quality docs](https://datagems-eosc.github.io/dataset-profiler/data-quality/) for details.
+Detected errors are embedded per record set in the generated profiles under `dataQuality` (Croissant) / `data_quality` (CDD). See the [Data Quality docs](https://datagems-eosc.github.io/dg-dataset-profiler/data-quality/) for details.

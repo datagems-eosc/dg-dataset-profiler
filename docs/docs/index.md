@@ -1,7 +1,7 @@
 # Dataset Profiler
 
-[![Commit activity](https://img.shields.io/github/commit-activity/m/datagems-eosc/dataset-profiler)](https://img.shields.io/github/commit-activity/m/datagems-eosc/dataset-profiler)
-[![License](https://img.shields.io/github/license/datagems-eosc/dataset-profiler)](https://img.shields.io/github/license/datagems-eosc/dataset-profiler)
+[![Commit activity](https://img.shields.io/github/commit-activity/m/datagems-eosc/dg-dataset-profiler)](https://img.shields.io/github/commit-activity/m/datagems-eosc/dg-dataset-profiler)
+[![License](https://img.shields.io/github/license/datagems-eosc/dg-dataset-profiler)](https://img.shields.io/github/license/datagems-eosc/dg-dataset-profiler)
 
 This is the documentation site for the Dataset Profiler service. The service is part of the wider [DataGEMS](https://datagems.eu/) platform.
 

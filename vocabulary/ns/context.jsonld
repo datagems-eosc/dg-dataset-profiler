@@ -27,6 +27,7 @@
     "dct": "http://purl.org/dc/terms/",
     "dg": "https://datagems.eu/ns/",
     "doi": "dg:doi",
+    "encodingFormats": "dg:encodingFormats",
     "examples": "cr:examples",
     "extract": "cr:extract",
     "field": "cr:field",

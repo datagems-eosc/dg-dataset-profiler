@@ -1,9 +1,10 @@
 #!/usr/bin/env python
 """Bring profiles already stored in MoMa up to date, without re-profiling them.
 
-Adds what older profiles lack -- data quality, column statistics, semantic types
-and document keywords -- onto the existing graph. No existing node id changes.
-The plan and its reasoning are in 09-profile-backfill-handoff.md.
+Adds what older profiles lack -- data quality (A), column statistics (B), semantic
+types (C), document keywords (D) and the dataset's total size and file formats
+(E) -- onto the existing graph. No existing node id changes. The plan and its
+reasoning for A-D are in 09-profile-backfill-handoff.md.
 
 Runs inside the profiler Ray pod, which has the S3 mount, the LLM and database
 credentials, and the profiler package this script reuses:
@@ -14,9 +15,22 @@ credentials, and the profiler package this script reuses:
     python /tmp/backfill_profiles.py rollback --env dev --ledger <file.jsonl>
 
 A dry run does all the computing, including the LLM calls, and validates each
-delta against MoMa, but never writes. Credentials come from the environment:
-MOMA_USERNAME / MOMA_PASSWORD on dev, MOMA_TOKEN_URL / MOMA_CLIENT_ID /
-MOMA_CLIENT_SECRET on prod.
+delta against MoMa, but never writes. Hosts and credentials come from the
+environment, nothing is built in:
+
+- MOMA_API_URL: MoMa's base URL, ``https://<host>/moma2/v1``, as in the API's ConfigMap.
+- OIDC_ISSUER_URL: the Keycloak realm URL, ``https://<host>/oauth/realms/<realm>``;
+  the token endpoint is derived from it. MOMA_TOKEN_URL overrides it.
+- MOMA_USERNAME / MOMA_PASSWORD on dev; on prod either the same pair or
+  MOMA_CLIENT_ID / MOMA_CLIENT_SECRET.
+
+E reads nothing but the stored graph: the sum of its FileObjects' contentSize
+and their distinct encodingFormat values go on the Dataset node as contentSize
+and encodingFormats, like a fresh profile. It needs no pod, LLM or S3, so it
+runs from anywhere that reaches MoMa:
+
+    python scripts/backfill_profiles.py run --env dev --all --only E          # dry run
+    python scripts/backfill_profiles.py run --env dev --all --only E --write --confirm-all
 """
 
 from __future__ import annotations
@@ -39,13 +53,9 @@ from typing import Any, Iterable, Optional
 
 import requests
 
-ENVIRONMENTS = {
-    "dev": {
-        "base_url": "https://datagems-dev.scayle.es/moma2/v1/api",
-        "token_url": "https://datagems-dev.scayle.es/oauth/realms/dev/protocol/openid-connect/token",
-    },
-    "prod": {"base_url": "https://app.datagems.eu/moma2/v1/api", "token_url": None},
-}
+# Labels only: the hosts come from the environment (the deploy repo's ConfigMap),
+# like the service's own settings. "prod" adds the --confirm-prod gate on writes.
+ENVIRONMENTS = ("dev", "prod")
 
 # Access tokens live 300 s and one dataset can take longer than that to compute,
 # so a token is renewed before any call that would otherwise use a nearly dead one.
@@ -59,7 +69,9 @@ DEFAULT_DB_STATEMENT_TIMEOUT_SECONDS = 120
 # million rows, where every query would just run until the statement timeout.
 DEFAULT_DB_MAX_ROWS = 10_000_000
 
-BACKFILLS = ("A", "B", "C", "D")
+BACKFILLS = ("A", "B", "C", "D", "E")
+# Backfills that need the profiler's code, and so the Ray pod.
+ENGINE_BACKFILLS = {"A", "B", "C", "D"}
 WRITTEN, CLEAN = "written", "clean"
 SKIPPED_LARGE, SKIPPED_EMPTY = "skipped_large", "skipped_empty"
 SKIPPED_CHANGED, SKIPPED_MISSING = "skipped_changed", "skipped_missing"
@@ -107,20 +119,21 @@ class TokenSource:
 
     @classmethod
     def from_environment(cls, env: str, session: requests.Session) -> "TokenSource":
-        if env == "dev":
+        token_url = _token_url()
+        if env == "dev" or os.environ.get("MOMA_PASSWORD"):
             return cls(
-                ENVIRONMENTS["dev"]["token_url"],
+                token_url,
                 {
                     "grant_type": "password",
                     "client_id": "swagger-client",
                     "scope": "datagems",
-                    "username": os.environ.get("MOMA_USERNAME", "dg-user-admin"),
+                    "username": os.environ.get("MOMA_USERNAME", "dg-user-admin") if env == "dev" else _required_env("MOMA_USERNAME"),
                     "password": _required_env("MOMA_PASSWORD"),
                 },
                 session,
             )
         return cls(
-            _required_env("MOMA_TOKEN_URL"),
+            token_url,
             {
                 "grant_type": "client_credentials",
                 "client_id": _required_env("MOMA_CLIENT_ID"),
@@ -139,6 +152,22 @@ class TokenSource:
             self._token = body["access_token"]
             self._expires_at = time.time() + float(body.get("expires_in", 300))
         return self._token
+
+
+def _moma_base_url() -> str:
+    """MoMa's API root: MOMA_API_URL (``.../moma2/v1``, as the service uses it) + ``/api``."""
+    return _required_env("MOMA_API_URL").rstrip("/") + "/api"
+
+
+def _token_url() -> str:
+    """MOMA_TOKEN_URL, or the token endpoint of the OIDC_ISSUER_URL realm."""
+    explicit = os.environ.get("MOMA_TOKEN_URL")
+    if explicit:
+        return explicit
+    issuer = os.environ.get("OIDC_ISSUER_URL")
+    if not issuer:
+        raise SystemExit("Set MOMA_TOKEN_URL, or OIDC_ISSUER_URL (the Keycloak realm URL), in the environment.")
+    return issuer.rstrip("/") + "/protocol/openid-connect/token"
 
 
 def _required_env(name: str) -> str:
@@ -279,6 +308,31 @@ def document_stem(name: str) -> str:
         if base.lower().endswith(suffix):
             return base[: -len(suffix)]
     return base
+
+
+def dataset_file_totals(graph: Graph) -> dict:
+    """contentSize and encodingFormats of the Dataset, from its stored FileObjects.
+
+    The same rule as dataset_file_totals in profile_components/distribution.py,
+    which builds them for a fresh profile: every cr:FileObject except one that
+    is contained in another FileObject (a sheet of a workbook); the size in
+    bytes, None when no file has one; the distinct formats, sorted.
+    """
+    file_objects = graph.with_label("cr:FileObject")
+    file_object_ids = {f["id"] for f in file_objects}
+    files = [
+        f for f in file_objects
+        if not any(parent["id"] in file_object_ids for parent in graph.children(f["id"], "containedIn"))
+    ]
+    sizes = [
+        size for size in (parse_content_size(f.get("properties", {}).get("contentSize")) for f in files)
+        if size is not None
+    ]
+    formats = {f.get("properties", {}).get("encodingFormat") for f in files}
+    return {
+        "contentSize": sum(sizes) if sizes else None,
+        "encodingFormats": sorted(v for v in formats if isinstance(v, str) and v),
+    }
 
 
 @dataclass
@@ -841,9 +895,12 @@ class Backfiller:
             return
         delta = Delta(graph, self.run_properties)
         entries: list[dict] = []
-        with tempfile.TemporaryDirectory(prefix="backfill-") as workdir:
-            for record_set in graph.record_sets():
-                self._process_record_set(dataset_id, graph, record_set, delta, entries, workdir)
+        if self.options.backfills & ENGINE_BACKFILLS:
+            with tempfile.TemporaryDirectory(prefix="backfill-") as workdir:
+                for record_set in graph.record_sets():
+                    self._process_record_set(dataset_id, graph, record_set, delta, entries, workdir)
+        if "E" in self.options.backfills:
+            self._process_dataset_totals(dataset_id, graph, delta, entries)
         self._apply(dataset_id, delta, entries)
 
     def _process_record_set(self, dataset_id, graph, record_set, delta, entries, workdir) -> None:
@@ -1189,6 +1246,47 @@ class Backfiller:
         previous = {k: record_set["properties"].get(k) for k in properties}
         done(WRITTEN, properties=properties, previous=previous)
 
+    # -- dataset totals ---------------------------------------------------------------
+
+    def _process_dataset_totals(self, dataset_id, graph, delta, entries) -> None:
+        """Fill contentSize and encodingFormats on the Dataset node where they are absent.
+
+        A stored value is never overwritten. One that differs from what the graph
+        gives is reported as skipped_changed, since it means the graph and the
+        Dataset node disagree about the files. A blank one ("" or [], which MoMa
+        fills in for schema properties a profile left out) counts as absent.
+        Nothing is written for a null contentSize: the property stays absent.
+        """
+        started = time.monotonic()
+        stored = graph.nodes[graph.root_id].get("properties", {})
+        computed = dataset_file_totals(graph)
+        properties, previous, details = {}, {}, []
+        for key, value in computed.items():
+            current = stored.get(key)
+            if current is not None and _same_value(current, value):
+                continue
+            if not is_blank(current):
+                details.append(f"{key}_stored_{current!r}_graph_gives_{value!r}")
+                continue
+            if value is None:
+                details.append(f"{key}_unknown")
+                continue
+            properties[key] = value
+            previous[key] = stored.get(key)
+
+        def done(outcome: str, **extra) -> None:
+            entries.append(self._entry(dataset_id, graph.root_id, "Dataset", "E", outcome, started, **extra))
+
+        detail = "; ".join(details)
+        if properties:
+            delta.set_properties(graph.root_id, properties)
+            done(WRITTEN, properties=properties, previous=previous, **({"detail": detail} if detail else {}))
+        elif any("_stored_" in d for d in details):
+            done(SKIPPED_CHANGED, detail=detail)
+        elif details:
+            done(SKIPPED_EMPTY, detail=detail)
+        # Otherwise both are already stored with the values the graph gives.
+
     # -- sending the delta ------------------------------------------------------------
 
     def _apply(self, dataset_id: str, delta: Delta, entries: list[dict]) -> None:
@@ -1241,7 +1339,7 @@ class Backfiller:
 
 def _client(env: str) -> MomaClient:
     session = requests.Session()
-    return MomaClient(ENVIRONMENTS[env]["base_url"], TokenSource.from_environment(env, session), session)
+    return MomaClient(_moma_base_url(), TokenSource.from_environment(env, session), session)
 
 
 def run(args: argparse.Namespace) -> int:
@@ -1266,7 +1364,8 @@ def run(args: argparse.Namespace) -> int:
         deltas_dir=directory / f"{run_id}-deltas",
     )
     moma = _client(args.env)
-    engine = ProfilerEngine(args.db_statement_timeout, args.db_max_rows)
+    # E alone needs none of the profiler's code, so it also runs outside the pod.
+    engine = ProfilerEngine(args.db_statement_timeout, args.db_max_rows) if backfills & ENGINE_BACKFILLS else None
     backfiller = Backfiller(moma, engine, ledger, options, run_id, args.profiler_version)
 
     dataset_ids = list(args.dataset or moma.ready_dataset_ids())
@@ -1334,7 +1433,7 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     run_parser.add_argument("--env", choices=ENVIRONMENTS, required=True)
     run_parser.add_argument("--dataset", action="append", help="dataset id, repeatable")
     run_parser.add_argument("--all", action="store_true", help="every ready dataset")
-    run_parser.add_argument("--only", help="subset of A,B,C,D (default: all four)")
+    run_parser.add_argument("--only", help="subset of A,B,C,D,E (default: all five)")
     run_parser.add_argument("--limit", type=int, help="process at most this many datasets")
     run_parser.add_argument("--write", action="store_true", help="write to MoMa")
     run_parser.add_argument("--confirm-prod", action="store_true")

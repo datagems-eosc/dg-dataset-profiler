@@ -81,4 +81,4 @@ The counts and the line numbers of the first 10 rows of each kind are logged. Th
 
 ## Profiles made before these rules
 
-Statistics computed before these rules (see the [changelog](https://github.com/datagems-eosc/dataset-profiler/blob/main/CHANGELOG.md)) can differ. Stored profiles are not regenerated automatically. Editing a dataset re-profiles it with the current rules.
+Statistics computed before these rules (see the [changelog](https://github.com/datagems-eosc/dg-dataset-profiler/blob/main/CHANGELOG.md)) can differ. Stored profiles are not regenerated automatically. Editing a dataset re-profiles it with the current rules.

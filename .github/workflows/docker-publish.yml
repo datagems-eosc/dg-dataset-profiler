@@ -65,6 +65,8 @@ jobs:
           context: .
           file: ./Dockerfile.ray
           push: true
+          build-args: |
+            APP_VERSION=${{ github.ref_name }}
           tags: ${{ steps.meta_ray_image.outputs.tags }}
           labels: ${{ steps.meta_ray_image.outputs.labels }}
 
@@ -82,6 +84,8 @@ jobs:
           context: .
           file: ./Dockerfile.api
           push: true
+          build-args: |
+            APP_VERSION=${{ github.ref_name }}
           tags: ${{ steps.meta_api_image.outputs.tags }}
           labels: ${{ steps.meta_api_image.outputs.labels }}
 
@@ -92,6 +96,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      issues: read
 
     steps:
       - name: Checkout repository with full history and tags
@@ -107,9 +112,16 @@ jobs:
 
       - name: Generate release notes
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
           scripts/release_notes.sh "$TAG" > release-notes.md
+          # The issues closed in the release's milestone (same name as the tag).
+          issues="$(gh issue list --milestone "$TAG" --state closed --limit 200 \
+            --json number,title --jq '.[] | "- #\(.number) \(.title)"' 2>/dev/null || true)"
+          if [ -n "$issues" ]; then
+            { echo; echo "### Issues closed (milestone ${TAG})"; echo; echo "$issues"; } >> release-notes.md
+          fi
           {
             echo
             echo "### Images"

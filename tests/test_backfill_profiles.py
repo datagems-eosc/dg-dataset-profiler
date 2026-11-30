@@ -581,3 +581,170 @@ def test_writing_everything_needs_explicit_confirmation():
     args = bf.parse_args(["run", "--env", "dev", "--all", "--write"])
     with pytest.raises(SystemExit, match="confirm-all"):
         bf.run(args)
+
+
+# -- E: dataset totals -------------------------------------------------------------------
+
+PDF_LABELS = ["PDF", "Data", "cr:FileObject"]
+SHEET = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def files_payload(**dataset_properties):
+    return {
+        "nodes": [
+            node(DATASET, ["sc:Dataset"], type="sc:Dataset", **dataset_properties),
+            node("set-1", ["PDFSet", "Data", "cr:FileSet"], contentSize="300 B", encodingFormat="application/pdf"),
+            node("pdf-1", PDF_LABELS, contentSize="120 B", encodingFormat="application/pdf"),
+            node("pdf-2", PDF_LABELS, contentSize="180 B", encodingFormat="application/pdf"),
+            node("book", ["EXCEL", "Data", "cr:FileObject"], contentSize="5000 B", encodingFormat=SHEET),
+            node("sheet", ["Data", "Sheet", "cr:FileObject"], contentSize="", encodingFormat=SHEET),
+            node("db", ["Data", "RelationalDatabase", "dg:DatabaseConnection"], encodingFormat="text/sql"),
+            node("table", ["Data", "Table", "cr:FileObject"], contentSize="", encodingFormat="text/sql"),
+        ],
+        "edges": [
+            edge(DATASET, "set-1", "distribution"),
+            edge("pdf-1", "set-1", "containedIn"),
+            edge("pdf-2", "set-1", "containedIn"),
+            edge("sheet", "book", "containedIn"),
+            edge("table", "db", "containedIn"),
+        ],
+    }
+
+
+class NoEngine:
+    """E must not touch the profiler at all."""
+
+    def __getattr__(self, name):
+        raise AssertionError(f"E used the profiler engine ({name})")
+
+
+def test_dataset_totals_come_from_the_stored_files(tmp_path):
+    moma = FakeMoma(files_payload())
+    runner, ledger = backfiller(tmp_path, moma, NoEngine(), backfills="E")
+    runner.process(DATASET)
+
+    (written,) = moma.written
+    assert written["nodes"] == [{
+        "id": DATASET, "labels": ["sc:Dataset"],
+        "properties": {"type": "sc:Dataset", "contentSize": 5300,
+                       "encodingFormats": ["application/pdf", SHEET, "text/sql"]},
+    }]
+    assert written["edges"] == []
+    (entry,) = lines(ledger)
+    assert entry["backfill"] == "E" and entry["outcome"] == "written" and entry["applied"]
+    assert entry["previous"] == {"contentSize": None, "encodingFormats": None}
+
+
+def test_dataset_totals_match_what_a_fresh_profile_computes():
+    from dataset_profiler.profile_components.distribution import dataset_file_totals
+
+    payload = files_payload()
+    containers = {e["from"]: e["to"] for e in payload["edges"] if e["labels"] == ["containedIn"]}
+    croissant = [
+        {
+            "@type": "cr:FileObject" if "cr:FileObject" in n["labels"] else "cr:FileSet",
+            "@id": n["id"],
+            **{k: v for k, v in n["properties"].items() if k in ("contentSize", "encodingFormat")},
+            **({"containedIn": {"@id": containers[n["id"]]}} if n["id"] in containers else {}),
+        }
+        for n in payload["nodes"] if n["id"] != DATASET
+    ]
+    assert bf.dataset_file_totals(bf.Graph(payload)) == dataset_file_totals(croissant)
+
+
+def test_stored_totals_are_never_overwritten(tmp_path):
+    moma = FakeMoma(files_payload(contentSize=1, encodingFormats=["application/pdf", SHEET, "text/sql"]))
+    runner, ledger = backfiller(tmp_path, moma, NoEngine(), backfills="E")
+    runner.process(DATASET)
+
+    assert moma.written == []
+    (entry,) = lines(ledger)
+    assert entry["outcome"] == "skipped_changed"
+    assert "contentSize_stored_1_graph_gives_5300" in entry["detail"]
+
+
+def test_matching_totals_are_left_alone_without_a_ledger_line(tmp_path):
+    moma = FakeMoma(files_payload(contentSize=5300, encodingFormats=["application/pdf", SHEET, "text/sql"]))
+    runner, ledger = backfiller(tmp_path, moma, NoEngine(), backfills="E")
+    runner.process(DATASET)
+    assert moma.written == [] and moma.validated == []
+    assert lines(ledger) == []
+
+
+def test_blank_stored_totals_count_as_absent(tmp_path):
+    moma = FakeMoma(files_payload(contentSize="", encodingFormats=""))
+    runner, ledger = backfiller(tmp_path, moma, NoEngine(), backfills="E")
+    runner.process(DATASET)
+    assert moma.written[0]["nodes"][0]["properties"]["contentSize"] == 5300
+    assert lines(ledger)[0]["previous"] == {"contentSize": "", "encodingFormats": ""}
+
+
+def test_unknown_size_is_not_written_but_formats_are(tmp_path):
+    payload = {
+        "nodes": [
+            node(DATASET, ["sc:Dataset"], type="sc:Dataset"),
+            node("db", ["Data", "RelationalDatabase", "dg:DatabaseConnection"], encodingFormat="text/sql"),
+            node("table", ["Data", "Table", "cr:FileObject"], contentSize="", encodingFormat="text/sql"),
+        ],
+        "edges": [edge("table", "db", "containedIn")],
+    }
+    moma = FakeMoma(payload)
+    runner, ledger = backfiller(tmp_path, moma, NoEngine(), backfills="E")
+    runner.process(DATASET)
+
+    assert moma.written[0]["nodes"][0]["properties"] == {"type": "sc:Dataset", "encodingFormats": ["text/sql"]}
+    (entry,) = lines(ledger)
+    assert entry["outcome"] == "written" and entry["detail"] == "contentSize_unknown"
+
+
+def test_dataset_totals_dry_run_validates_without_writing(tmp_path):
+    moma = FakeMoma(files_payload())
+    runner, ledger = backfiller(tmp_path, moma, NoEngine(), write=False, backfills="E")
+    runner.process(DATASET)
+    assert len(moma.validated) == 1 and moma.written == []
+    assert not lines(ledger)[0]["applied"]
+
+
+def test_dataset_totals_roll_back_to_absent(tmp_path, monkeypatch):
+    moma = FakeMoma(files_payload())
+    runner, ledger = backfiller(tmp_path, moma, NoEngine(), backfills="E")
+    runner.process(DATASET)
+    ledger.close()
+
+    patched = {}
+    client = SimpleNamespace(patch_node=lambda node_id, properties: patched.update({node_id: properties}))
+    monkeypatch.setattr(bf, "_client", lambda env: client)
+    bf.rollback(bf.parse_args(["rollback", "--env", "dev", "--ledger", str(ledger.path), "--write"]))
+    assert patched == {DATASET: {"contentSize": None, "encodingFormats": None}}
+
+
+def test_e_alone_does_not_load_the_profiler(tmp_path, monkeypatch):
+    moma = FakeMoma(files_payload())
+    monkeypatch.setattr(bf, "_client", lambda env: moma)
+    monkeypatch.setattr(bf, "ProfilerEngine", lambda *a: (_ for _ in ()).throw(AssertionError("engine built")))
+    args = bf.parse_args(["run", "--env", "dev", "--dataset", DATASET, "--only", "E", "--ledger-dir", str(tmp_path)])
+    assert bf.run(args) == 0
+    assert moma.validated and moma.written == []
+
+
+def test_prod_token_url_comes_from_the_issuer_with_a_password(monkeypatch):
+    monkeypatch.delenv("MOMA_TOKEN_URL", raising=False)
+    monkeypatch.setenv("OIDC_ISSUER_URL", "https://idp.test/oauth/realms/app/")
+    monkeypatch.setenv("MOMA_USERNAME", "someone")
+    monkeypatch.setenv("MOMA_PASSWORD", "secret")
+    source = bf.TokenSource.from_environment("prod", None)
+    assert source._token_url == "https://idp.test/oauth/realms/app/protocol/openid-connect/token"
+    assert source._form["grant_type"] == "password" and source._form["username"] == "someone"
+
+
+def test_hosts_are_not_built_in(monkeypatch):
+    for name in ("MOMA_API_URL", "MOMA_TOKEN_URL", "OIDC_ISSUER_URL"):
+        monkeypatch.delenv(name, raising=False)
+    with pytest.raises(SystemExit):
+        bf._moma_base_url()
+    with pytest.raises(SystemExit):
+        bf._token_url()
+    monkeypatch.setenv("MOMA_API_URL", "https://moma.test/moma2/v1/")
+    assert bf._moma_base_url() == "https://moma.test/moma2/v1/api"
+    monkeypatch.setenv("MOMA_TOKEN_URL", "https://idp.test/token")
+    assert bf._token_url() == "https://idp.test/token"

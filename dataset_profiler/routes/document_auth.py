@@ -27,7 +27,6 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from dataset_profiler.configs.config_logging import logger
 
-DEFAULT_ISSUER = "https://datagems-dev.scayle.es/oauth/realms/dev"
 DEFAULT_AUDIENCE = "dataset-profiler-api"
 DEFAULT_ALLOWED_ROLES = "user,dg_user,dg_system"
 # Realm roles that pass any role check, as in the other DataGEMS services.
@@ -45,7 +44,13 @@ def is_documents_auth_enabled() -> bool:
 
 
 def oidc_issuer() -> str:
-    return (os.environ.get("OIDC_ISSUER_URL") or DEFAULT_ISSUER).rstrip("/")
+    """The Keycloak realm of this environment, set by the deploy repo (no default)."""
+    issuer = os.environ.get("OIDC_ISSUER_URL")
+    if not issuer:
+        logger.error("OIDC_ISSUER_URL is not set, tokens cannot be verified")
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail="Authentication service is not configured")
+    return issuer.rstrip("/")
 
 
 def oidc_audience() -> str:

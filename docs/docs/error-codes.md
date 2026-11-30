@@ -120,4 +120,4 @@ For more detailed error information, check the service logs. The logging level c
 
 ## Support
 
-If you encounter persistent issues that cannot be resolved using this documentation, please contact the DataGEMS support team or open an issue on the [GitHub repository](https://github.com/datagems-eosc/dataset-profiler/issues).
+If you encounter persistent issues that cannot be resolved using this documentation, please contact the DataGEMS support team or open an issue on the [GitHub repository](https://github.com/datagems-eosc/dg-dataset-profiler/issues).

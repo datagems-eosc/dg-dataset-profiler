@@ -138,7 +138,7 @@ Conversions are kept in Redis for `DOCUMENT_CACHE_TTL_SECONDS` (30 days), keyed 
 | `404` | A FileObject is unknown or not visible to the caller, or its file is missing on storage |
 | `422` | Malformed request or AP (no `Document_Convert_Operator`, no input FileObject, a FileObject without its Markdown node, unknown `mode`, several datasets), or more than `DOCUMENT_MAX_FILES` (20) files |
 | `424` | MoMa unreachable or failing |
-| `503` | Ray, the identity provider or the dataset storage unavailable |
+| `503` | Ray, the identity provider or the dataset storage unavailable, or `OIDC_ISSUER_URL` / `MOMA_API_URL` not set |
 | `504` | `DOCUMENT_REQUEST_TIMEOUT_SECONDS` exceeded; the conversion goes on and fills the cache |
 
 The first failing FileObject, in request order, gives the error, and its id is in the message.
@@ -159,16 +159,16 @@ This is independent of the `/profiler` endpoints' authentication (`ENABLE_AUTH`,
 
 ## Configuration
 
-Set them on both the API and the Ray deployments. Both mount `/s3`.
+Set them on both the API and the Ray deployments. Both mount `/s3`. The environment's hosts are not built in: the deploy repo sets `OIDC_ISSUER_URL` and `MOMA_API_URL`, and without them the document endpoints answer 503.
 
 | Variable | Description | Default |
 |---|---|---|
 | `DOCUMENTS_AUTH_ENABLED` | Require a verified token on the document endpoints | `true` |
-| `OIDC_ISSUER_URL` | Keycloak realm URL, the tokens' issuer | `https://datagems-dev.scayle.es/oauth/realms/dev` |
+| `OIDC_ISSUER_URL` | Keycloak realm URL of the environment, the tokens' issuer, e.g. `https://<host>/oauth/realms/<realm>` | required, no default |
 | `OIDC_AUDIENCE` | Audience the tokens must carry | `dataset-profiler-api` |
 | `OIDC_VERIFY_SSL` | Verify the identity provider's TLS certificate | `true` |
 | `DOCUMENTS_ALLOWED_ROLES` | Comma-separated realm roles allowed in | `user,dg_user,dg_system` |
-| `MOMA_API_URL` | MoMa's base URL; nodes are read from `{MOMA_API_URL}/api/nodes/{id}` | `https://datagems-dev.scayle.es/moma2/v1` |
+| `MOMA_API_URL` | MoMa's base URL of the environment, e.g. `https://<host>/moma2/v1`; nodes are read from `{MOMA_API_URL}/api/nodes/{id}` | required, no default |
 | `DATA_ROOT_PATH` | The dataset storage; files outside it are refused | (shared with the profiler) |
 | `DOCUMENT_S3_MOUNT` | Where the bucket is mounted, for `s3://` URLs | `/s3` |
 | `DOCUMENT_MAX_FILES` | Most files per request | `20` |

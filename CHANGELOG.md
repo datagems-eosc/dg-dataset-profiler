@@ -1,6 +1,23 @@
 # Changelog
 
-## Unreleased
+## v1.0.0 (30/11/2026)
+
+### Changed: environment hosts come from configuration only
+
+The service and its scripts no longer fall back to the dev hosts. `OIDC_ISSUER_URL` and `MOMA_API_URL` have no default: the deploy repos must set them on the API and Ray deployments, and the document endpoints answer 503 while they are missing. `scripts/backfill_profiles.py` reads MoMa from `MOMA_API_URL` and the token endpoint from `MOMA_TOKEN_URL` or `OIDC_ISSUER_URL`; `--env` only labels the run and gates prod writes.
+
+### Added: running version in the health check
+
+`GET /monitoring/health-check` reports `version`, the release tag the images were built from (`APP_VERSION` build argument, `dev` locally). The OpenAPI version is the same. Release notes now open with the tag's section of this changelog and list the issues closed in the milestone of the same name.
+
+### Added: dataset size and file formats on the Dataset node
+
+The MoMa profile's Dataset node (light and heavy) gains two keys, for the UI's dataset list:
+
+- **`contentSize`**: the total size of the dataset's files in bytes, as a number. It is the sum of the `contentSize` of its `cr:FileObject`s, or `null` when no file has a size, as for a database-only dataset.
+- **`encodingFormats`**: the distinct `encodingFormat` values of those files, sorted. It is `[]` when there are no files. Database tables add `text/sql`.
+
+Files inside a FileSet are counted once, and a sheet of a workbook is not counted as a file. The vocabulary gains `dg:encodingFormats` (version 0.6.0), and the context maps it. `contentSize` keeps `sc:contentSize`. MoMa stores both keys only once its mapping lists them. Existing datasets get them from backfill `E` of `scripts/backfill_profiles.py` (`--only E`). That backfill reads only the stored graph, so it needs no Ray pod, LLM or S3. It never overwrites a stored value, and it rolls back like the others. Prod access through the backfill script now defaults to the `app` realm and also takes a password grant.
 
 ### Added: MathE document conversion operator
 
