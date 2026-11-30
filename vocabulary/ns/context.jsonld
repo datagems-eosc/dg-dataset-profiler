@@ -9,6 +9,7 @@
     "column": "cr:column",
     "conformsTo": "dct:conformsTo",
     "containedIn": "cr:containedIn",
+    "contentSizeBytes": "dg:contentSizeBytes",
     "country": "dg:country",
     "cr": "http://mlcommons.org/croissant/",
     "creationDate": "dg:creationDate",

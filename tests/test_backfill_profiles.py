@@ -626,13 +626,13 @@ def test_dataset_totals_come_from_the_stored_files(tmp_path):
     (written,) = moma.written
     assert written["nodes"] == [{
         "id": DATASET, "labels": ["sc:Dataset"],
-        "properties": {"type": "sc:Dataset", "contentSize": 5300,
+        "properties": {"type": "sc:Dataset", "contentSizeBytes": 5300,
                        "encodingFormats": ["application/pdf", SHEET, "text/sql"]},
     }]
     assert written["edges"] == []
     (entry,) = lines(ledger)
     assert entry["backfill"] == "E" and entry["outcome"] == "written" and entry["applied"]
-    assert entry["previous"] == {"contentSize": None, "encodingFormats": None}
+    assert entry["previous"] == {"contentSizeBytes": None, "encodingFormats": None}
 
 
 def test_dataset_totals_match_what_a_fresh_profile_computes():
@@ -653,18 +653,18 @@ def test_dataset_totals_match_what_a_fresh_profile_computes():
 
 
 def test_stored_totals_are_never_overwritten(tmp_path):
-    moma = FakeMoma(files_payload(contentSize=1, encodingFormats=["application/pdf", SHEET, "text/sql"]))
+    moma = FakeMoma(files_payload(contentSizeBytes=1, encodingFormats=["application/pdf", SHEET, "text/sql"]))
     runner, ledger = backfiller(tmp_path, moma, NoEngine(), backfills="E")
     runner.process(DATASET)
 
     assert moma.written == []
     (entry,) = lines(ledger)
     assert entry["outcome"] == "skipped_changed"
-    assert "contentSize_stored_1_graph_gives_5300" in entry["detail"]
+    assert "contentSizeBytes_stored_1_graph_gives_5300" in entry["detail"]
 
 
 def test_matching_totals_are_left_alone_without_a_ledger_line(tmp_path):
-    moma = FakeMoma(files_payload(contentSize=5300, encodingFormats=["application/pdf", SHEET, "text/sql"]))
+    moma = FakeMoma(files_payload(contentSizeBytes=5300, encodingFormats=["application/pdf", SHEET, "text/sql"]))
     runner, ledger = backfiller(tmp_path, moma, NoEngine(), backfills="E")
     runner.process(DATASET)
     assert moma.written == [] and moma.validated == []
@@ -672,11 +672,11 @@ def test_matching_totals_are_left_alone_without_a_ledger_line(tmp_path):
 
 
 def test_blank_stored_totals_count_as_absent(tmp_path):
-    moma = FakeMoma(files_payload(contentSize="", encodingFormats=""))
+    moma = FakeMoma(files_payload(contentSizeBytes="", encodingFormats=""))
     runner, ledger = backfiller(tmp_path, moma, NoEngine(), backfills="E")
     runner.process(DATASET)
-    assert moma.written[0]["nodes"][0]["properties"]["contentSize"] == 5300
-    assert lines(ledger)[0]["previous"] == {"contentSize": "", "encodingFormats": ""}
+    assert moma.written[0]["nodes"][0]["properties"]["contentSizeBytes"] == 5300
+    assert lines(ledger)[0]["previous"] == {"contentSizeBytes": "", "encodingFormats": ""}
 
 
 def test_unknown_size_is_not_written_but_formats_are(tmp_path):
@@ -694,7 +694,7 @@ def test_unknown_size_is_not_written_but_formats_are(tmp_path):
 
     assert moma.written[0]["nodes"][0]["properties"] == {"type": "sc:Dataset", "encodingFormats": ["text/sql"]}
     (entry,) = lines(ledger)
-    assert entry["outcome"] == "written" and entry["detail"] == "contentSize_unknown"
+    assert entry["outcome"] == "written" and entry["detail"] == "contentSizeBytes_unknown"
 
 
 def test_dataset_totals_dry_run_validates_without_writing(tmp_path):
@@ -715,7 +715,7 @@ def test_dataset_totals_roll_back_to_absent(tmp_path, monkeypatch):
     client = SimpleNamespace(patch_node=lambda node_id, properties: patched.update({node_id: properties}))
     monkeypatch.setattr(bf, "_client", lambda env: client)
     bf.rollback(bf.parse_args(["rollback", "--env", "dev", "--ledger", str(ledger.path), "--write"]))
-    assert patched == {DATASET: {"contentSize": None, "encodingFormats": None}}
+    assert patched == {DATASET: {"contentSizeBytes": None, "encodingFormats": None}}
 
 
 def test_e_alone_does_not_load_the_profiler(tmp_path, monkeypatch):

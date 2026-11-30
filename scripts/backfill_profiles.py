@@ -25,8 +25,8 @@ environment, nothing is built in:
   MOMA_CLIENT_ID / MOMA_CLIENT_SECRET.
 
 E reads nothing but the stored graph: the sum of its FileObjects' contentSize
-and their distinct encodingFormat values go on the Dataset node as contentSize
-and encodingFormats, like a fresh profile. It needs no pod, LLM or S3, so it
+and their distinct encodingFormat values go on the Dataset node as
+contentSizeBytes and encodingFormats, like a fresh profile. It needs no pod, LLM or S3, so it
 runs from anywhere that reaches MoMa:
 
     python scripts/backfill_profiles.py run --env dev --all --only E          # dry run
@@ -311,7 +311,7 @@ def document_stem(name: str) -> str:
 
 
 def dataset_file_totals(graph: Graph) -> dict:
-    """contentSize and encodingFormats of the Dataset, from its stored FileObjects.
+    """contentSizeBytes and encodingFormats of the Dataset, from its stored FileObjects.
 
     The same rule as dataset_file_totals in profile_components/distribution.py,
     which builds them for a fresh profile: every cr:FileObject except one that
@@ -330,7 +330,7 @@ def dataset_file_totals(graph: Graph) -> dict:
     ]
     formats = {f.get("properties", {}).get("encodingFormat") for f in files}
     return {
-        "contentSize": sum(sizes) if sizes else None,
+        "contentSizeBytes": sum(sizes) if sizes else None,
         "encodingFormats": sorted(v for v in formats if isinstance(v, str) and v),
     }
 
@@ -1249,13 +1249,13 @@ class Backfiller:
     # -- dataset totals ---------------------------------------------------------------
 
     def _process_dataset_totals(self, dataset_id, graph, delta, entries) -> None:
-        """Fill contentSize and encodingFormats on the Dataset node where they are absent.
+        """Fill contentSizeBytes and encodingFormats on the Dataset node where they are absent.
 
         A stored value is never overwritten. One that differs from what the graph
         gives is reported as skipped_changed, since it means the graph and the
         Dataset node disagree about the files. A blank one ("" or [], which MoMa
         fills in for schema properties a profile left out) counts as absent.
-        Nothing is written for a null contentSize: the property stays absent.
+        Nothing is written for a null contentSizeBytes: the property stays absent.
         """
         started = time.monotonic()
         stored = graph.nodes[graph.root_id].get("properties", {})

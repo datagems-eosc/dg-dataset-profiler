@@ -168,7 +168,7 @@ def content_size_bytes(value) -> int | None:
 
 
 def dataset_file_totals(distributions: list[dict]) -> dict:
-    """``contentSize`` and ``encodingFormats`` of the Dataset node.
+    """``contentSizeBytes`` and ``encodingFormats`` of the Dataset node.
 
     Taken over the files of the dataset, i.e. its ``cr:FileObject``
     distributions, top-level or inside a file set. A FileObject contained in
@@ -176,7 +176,8 @@ def dataset_file_totals(distributions: list[dict]) -> dict:
     and is left out. Database tables are FileObjects without a size: they add
     ``text/sql`` to the formats and nothing to the size.
 
-    ``contentSize`` is the total in bytes, or None when no file has a size;
+    ``contentSizeBytes`` is the total in bytes, a number, or None when no file
+    has a size (a file's own ``contentSize`` is a string with its unit);
     ``encodingFormats`` the distinct formats, sorted, ``[]`` without files.
     ``scripts/backfill_profiles.py`` applies the same rule to stored graphs.
     """
@@ -188,7 +189,7 @@ def dataset_file_totals(distributions: list[dict]) -> dict:
     ]
     sizes = [size for size in (content_size_bytes(f.get("contentSize")) for f in files) if size is not None]
     return {
-        "contentSize": sum(sizes) if sizes else None,
+        "contentSizeBytes": sum(sizes) if sizes else None,
         "encodingFormats": sorted({f["encodingFormat"] for f in files if f.get("encodingFormat")}),
     }
 

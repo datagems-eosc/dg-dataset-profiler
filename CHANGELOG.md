@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed: the dataset's size is `contentSizeBytes`
+
+The Dataset node's total size, added in v1.0.0 as `contentSize`, is now `contentSizeBytes`. The value is the same: a number of bytes, or `null`. On a file, `contentSize` is a string with its unit (`"2010494 B"`), which is how schema.org defines it, so a number under the same name was misleading. The new key has its own term, `dg:contentSizeBytes` (`xsd:integer`, vocabulary 0.7.0). Backfill `E` writes `contentSizeBytes`. No MoMa instance stored `contentSize` from v1.0.0: MoMa's mapping did not list it, and backfill `E` had not been run.
+
 ## v1.0.0 (30/11/2026)
 
 ### Changed: environment hosts come from configuration only

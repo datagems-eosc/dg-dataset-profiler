@@ -2303,6 +2303,9 @@
     "$.@context.containedIn": [
       "string"
     ],
+    "$.@context.contentSizeBytes": [
+      "string"
+    ],
     "$.@context.country": [
       "string"
     ],
@@ -2555,7 +2558,7 @@
     "$.conformsTo": [
       "string"
     ],
-    "$.contentSize": [
+    "$.contentSizeBytes": [
       "number"
     ],
     "$.country": [
