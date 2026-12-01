@@ -19,6 +19,10 @@ CONTEXT_TEMPLATE = {
     # "column" and "examples" keys, which would otherwise collide with the
     # record-set and Croissant terms of the same name defined below.
     "dataQuality": {"@id": "dg:hasDataQuality", "@type": "@json"},
+    # A MIME type and a "2010494 B" size are not English text: without this
+    # they took the default "@language": "en" and came out as "text/csv"@en.
+    "encodingFormat": {"@id": "sc:encodingFormat", "@language": None},
+    "contentSize": {"@id": "sc:contentSize", "@language": None},
 }
 
 # References Standard
@@ -52,7 +56,6 @@ REFERENCES_TEMPLATE = {
     "access": "dg:access",
     "uploadedBy": "dg:uploadedBy",
     "contentSizeBytes": "dg:contentSizeBytes",
-    "encodingFormats": "dg:encodingFormats",
     "statistics": "dg:statistics",
     "semanticType": "dg:semanticType",
     "doi": "dg:doi",

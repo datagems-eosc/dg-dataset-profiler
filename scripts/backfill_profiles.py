@@ -26,7 +26,8 @@ environment, nothing is built in:
 
 E reads nothing but the stored graph: the sum of its FileObjects' contentSize
 and their distinct encodingFormat values go on the Dataset node as
-contentSizeBytes and encodingFormats, like a fresh profile. It needs no pod, LLM or S3, so it
+contentSizeBytes and encodingFormat (several values), like a fresh profile. It
+also removes encodingFormats, the name v1.0.1 used for the formats. It needs no pod, LLM or S3, so it
 runs from anywhere that reaches MoMa:
 
     python scripts/backfill_profiles.py run --env dev --all --only E          # dry run
@@ -70,6 +71,8 @@ DEFAULT_DB_STATEMENT_TIMEOUT_SECONDS = 120
 DEFAULT_DB_MAX_ROWS = 10_000_000
 
 BACKFILLS = ("A", "B", "C", "D", "E")
+# Dataset properties that E takes away: v1.0.1 stored the formats under this name.
+LEGACY_DATASET_TOTAL_KEYS = ("encodingFormats",)
 # Backfills that need the profiler's code, and so the Ray pod.
 ENGINE_BACKFILLS = {"A", "B", "C", "D"}
 WRITTEN, CLEAN = "written", "clean"
@@ -311,7 +314,7 @@ def document_stem(name: str) -> str:
 
 
 def dataset_file_totals(graph: Graph) -> dict:
-    """contentSizeBytes and encodingFormats of the Dataset, from its stored FileObjects.
+    """contentSizeBytes and encodingFormat of the Dataset, from its stored FileObjects.
 
     The same rule as dataset_file_totals in profile_components/distribution.py,
     which builds them for a fresh profile: every cr:FileObject except one that
@@ -331,7 +334,7 @@ def dataset_file_totals(graph: Graph) -> dict:
     formats = {f.get("properties", {}).get("encodingFormat") for f in files}
     return {
         "contentSizeBytes": sum(sizes) if sizes else None,
-        "encodingFormats": sorted(v for v in formats if isinstance(v, str) and v),
+        "encodingFormat": sorted(v for v in formats if isinstance(v, str) and v),
     }
 
 
@@ -399,10 +402,13 @@ class Delta:
         self.run_properties = run_properties
         self.nodes: dict[str, dict] = {}
         self.edges: dict[tuple[str, str, str], dict] = {}
+        # Properties to take off existing nodes. The upsert cannot remove one, so
+        # they are sent as a PATCH with null values after it.
+        self.removals: dict[str, list[str]] = {}
 
     @property
     def is_empty(self) -> bool:
-        return not self.nodes
+        return not self.nodes and not self.removals
 
     def _touch(self, node_id: str) -> dict:
         """Reference an existing node with exactly its stored labels.
@@ -432,6 +438,12 @@ class Delta:
 
     def set_properties(self, node_id: str, properties: dict) -> None:
         self._touch(node_id)["properties"].update(properties)
+
+    def remove_properties(self, node_id: str, keys: Iterable[str]) -> None:
+        if node_id not in self.graph.nodes:
+            raise MomaError(f"cannot remove properties of unknown node {node_id}")
+        removals = self.removals.setdefault(node_id, [])
+        removals.extend(k for k in keys if k not in removals)
 
     def add_converted(self, converted: dict) -> list[str]:
         """Merge a /datasets/convert result in, returning the ids of its new nodes."""
@@ -492,6 +504,9 @@ def verify_written(delta: Delta, after: Graph) -> list[str]:
     for source, target, label in delta.edges:
         if not after.has_edge(source, target, label):
             problems.append(f"edge {source} -{label}-> {target} is missing")
+    for node_id, keys in delta.removals.items():
+        stored = after.nodes.get(node_id, {}).get("properties", {})
+        problems.extend(f"node {node_id} property {key} is still there" for key in keys if key in stored)
     return problems
 
 
@@ -1249,13 +1264,15 @@ class Backfiller:
     # -- dataset totals ---------------------------------------------------------------
 
     def _process_dataset_totals(self, dataset_id, graph, delta, entries) -> None:
-        """Fill contentSizeBytes and encodingFormats on the Dataset node where they are absent.
+        """Fill contentSizeBytes and encodingFormat on the Dataset node where they are absent.
 
         A stored value is never overwritten. One that differs from what the graph
         gives is reported as skipped_changed, since it means the graph and the
         Dataset node disagree about the files. A blank one ("" or [], which MoMa
         fills in for schema properties a profile left out) counts as absent.
         Nothing is written for a null contentSizeBytes: the property stays absent.
+        encodingFormats, the name v1.0.1 gave the formats, is removed; the ledger
+        keeps its value, so a rollback puts it back.
         """
         started = time.monotonic()
         stored = graph.nodes[graph.root_id].get("properties", {})
@@ -1273,6 +1290,7 @@ class Backfiller:
                 continue
             properties[key] = value
             previous[key] = stored.get(key)
+        legacy = [key for key in LEGACY_DATASET_TOTAL_KEYS if key in stored]
 
         def done(outcome: str, **extra) -> None:
             entries.append(self._entry(dataset_id, graph.root_id, "Dataset", "E", outcome, started, **extra))
@@ -1280,6 +1298,13 @@ class Backfiller:
         detail = "; ".join(details)
         if properties:
             delta.set_properties(graph.root_id, properties)
+        if legacy:
+            delta.remove_properties(graph.root_id, legacy)
+            details.append("removed_" + "_".join(legacy))
+            detail = "; ".join(details)
+            previous.update({key: stored[key] for key in legacy})
+            properties = {**properties, **{key: None for key in legacy}}
+        if properties:
             done(WRITTEN, properties=properties, previous=previous, **({"detail": detail} if detail else {}))
         elif any("_stored_" in d for d in details):
             done(SKIPPED_CHANGED, detail=detail)
@@ -1296,7 +1321,8 @@ class Backfiller:
         payload = delta.payload()
         if self.options.deltas_dir is not None:
             self.options.deltas_dir.mkdir(parents=True, exist_ok=True)
-            (self.options.deltas_dir / f"{dataset_id}.json").write_text(json.dumps(payload, ensure_ascii=False, indent=1))
+            saved = {**payload, "removeProperties": delta.removals} if delta.removals else payload
+            (self.options.deltas_dir / f"{dataset_id}.json").write_text(json.dumps(saved, ensure_ascii=False, indent=1))
         problem = self._send(dataset_id, delta, payload)
         if problem:
             for entry in entries:
@@ -1308,19 +1334,21 @@ class Backfiller:
         """Validate and, when writing, store the delta. Returns what went wrong, if anything."""
         try:
             check_delta(delta)
-            validation = self.moma.validate(payload)
+            validation = self.moma.validate(payload) if delta.nodes else {"valid": True}
         except Exception as e:  # noqa: BLE001 - reported per target through the ledger
             return f"validate: {e}"
         if validation.get("valid") is not True:
             return f"validate: {json.dumps(validation)[:700]}"
         if not self.options.write:
             return None
+        write_error = ""
         try:
-            self.moma.write(payload)
+            if delta.nodes:
+                self.moma.write(payload)
+            for node_id, keys in delta.removals.items():
+                self.moma.patch_node(node_id, {key: None for key in keys})
         except Exception as e:  # noqa: BLE001 - the read-back below decides what happened
             write_error = f"write: {e}"
-        else:
-            write_error = ""
         try:
             problems = verify_written(delta, Graph(self.moma.dataset(dataset_id)))
         except Exception as e:  # noqa: BLE001

@@ -61,7 +61,7 @@
     a owl:Ontology ;
     dct:title          "DataGEMS Croissant Extension Vocabulary"@en ;
     rdfs:label         "DataGEMS Croissant Extension"@en ;
-    owl:versionInfo    "0.7.0" ;
+    owl:versionInfo    "0.8.0" ;
     rdfs:comment       """A lightweight RDFS/OWL vocabulary that extends the MLCommons Croissant
 specification (which itself extends schema.org Dataset) with the metadata produced by the
 DataGEMS dataset profiler: dataset-level provenance and governance, per-column descriptive
@@ -193,29 +193,20 @@ because schema.org has no bare "country" property -- only compounds such as sc:c
 sc:addressCountry, neither of which fits a dataset-level code."""@en ;
     rdfs:seeAlso sc:countryOfOrigin .
 
-dg:encodingFormats
-    a rdf:Property, owl:DatatypeProperty ;
-    rdfs:domain  sc:Dataset ;
-    rdfs:range   xsd:string ;
-    rdfs:label   "encoding formats"@en ;
-    rdfs:comment """The distinct MIME types (sc:encodingFormat) of the dataset's files, sorted; empty
-when the dataset has no files. The files are its cr:FileObject distributions, top-level or inside
-a cr:FileSet; a FileObject contained in another FileObject, such as a sheet of a workbook, is part
-of a file and is not counted. Database tables count, with "text/sql". Repeated, one value per
-format. Lets a dataset be filtered or labelled by file type without reading its distribution."""@en ;
-    rdfs:seeAlso sc:encodingFormat , dg:contentSizeBytes .
-
 dg:contentSizeBytes
     a rdf:Property, owl:DatatypeProperty ;
     rdfs:domain  sc:Dataset ;
     rdfs:range   xsd:integer ;
     rdfs:label   "content size in bytes"@en ;
     rdfs:comment """Total size of the dataset's files in bytes, as a number: the sum of the sc:contentSize
-of the files counted by dg:encodingFormats. Absent (null in profiler output) when none of them has a
-size, as for a dataset made only of database tables. Minted rather than reusing sc:contentSize,
-whose value is text carrying its unit ("2010494 B" on each file): a separate name keeps the number
-and the text apart, in JSON as in RDF."""@en ;
-    rdfs:seeAlso sc:contentSize .
+of its files. The files are its cr:FileObject distributions, top-level or inside a cr:FileSet; a
+FileObject contained in another FileObject, such as a sheet of a workbook, is part of a file and is
+not counted. Absent (null in profiler output) when none of them has a size, as for a dataset made
+only of database tables. Minted rather than reusing sc:contentSize, whose value is text carrying its
+unit ("2010494 B" on each file): a separate name keeps the number and the text apart, in JSON as in
+RDF. The formats of the same files are on the Dataset as sc:encodingFormat, one value per distinct
+MIME type."""@en ;
+    rdfs:seeAlso sc:contentSize , sc:encodingFormat .
 
 #################################################################
 #  Field statistics link   (domain: cr:Field)

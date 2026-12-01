@@ -2303,6 +2303,15 @@
     "$.@context.containedIn": [
       "string"
     ],
+    "$.@context.contentSize": [
+      "object"
+    ],
+    "$.@context.contentSize.@id": [
+      "string"
+    ],
+    "$.@context.contentSize.@language": [
+      "null"
+    ],
     "$.@context.contentSizeBytes": [
       "string"
     ],
@@ -2351,8 +2360,14 @@
     "$.@context.doi": [
       "string"
     ],
-    "$.@context.encodingFormats": [
+    "$.@context.encodingFormat": [
+      "object"
+    ],
+    "$.@context.encodingFormat.@id": [
       "string"
+    ],
+    "$.@context.encodingFormat.@language": [
+      "null"
     ],
     "$.@context.examples": [
       "string"
@@ -2654,10 +2669,10 @@
     "$.doi": [
       "string"
     ],
-    "$.encodingFormats": [
+    "$.encodingFormat": [
       "array"
     ],
-    "$.encodingFormats[]": [
+    "$.encodingFormat[]": [
       "string"
     ],
     "$.fieldOfScience": [

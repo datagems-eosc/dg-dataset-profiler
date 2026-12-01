@@ -9,6 +9,10 @@
     "column": "cr:column",
     "conformsTo": "dct:conformsTo",
     "containedIn": "cr:containedIn",
+    "contentSize": {
+      "@id": "sc:contentSize",
+      "@language": null
+    },
     "contentSizeBytes": "dg:contentSizeBytes",
     "country": "dg:country",
     "cr": "http://mlcommons.org/croissant/",
@@ -28,7 +32,10 @@
     "dct": "http://purl.org/dc/terms/",
     "dg": "https://datagems.eu/ns/",
     "doi": "dg:doi",
-    "encodingFormats": "dg:encodingFormats",
+    "encodingFormat": {
+      "@id": "sc:encodingFormat",
+      "@language": null
+    },
     "examples": "cr:examples",
     "extract": "cr:extract",
     "field": "cr:field",
