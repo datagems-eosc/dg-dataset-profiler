@@ -2312,9 +2312,6 @@
     "$.@context.contentSize.@language": [
       "null"
     ],
-    "$.@context.contentSizeBytes": [
-      "string"
-    ],
     "$.@context.country": [
       "string"
     ],
@@ -2546,6 +2543,15 @@
     "$.@context.uniqueCount": [
       "string"
     ],
+    "$.@context.unitCode": [
+      "object"
+    ],
+    "$.@context.unitCode.@id": [
+      "string"
+    ],
+    "$.@context.unitCode.@language": [
+      "null"
+    ],
     "$.@context.uploadedBy": [
       "string"
     ],
@@ -2572,9 +2578,6 @@
     ],
     "$.conformsTo": [
       "string"
-    ],
-    "$.contentSizeBytes": [
-      "number"
     ],
     "$.country": [
       "string"
@@ -5694,6 +5697,18 @@
     ],
     "$.recordSet[name=table].name": [
       "string"
+    ],
+    "$.size": [
+      "object"
+    ],
+    "$.size.@type": [
+      "string"
+    ],
+    "$.size.unitCode": [
+      "string"
+    ],
+    "$.size.value": [
+      "number"
     ],
     "$.status": [
       "string"

@@ -2,15 +2,25 @@
 
 ## Unreleased
 
-### Changed: the dataset's formats are `encodingFormat`
+### Changed: the dataset's size and formats use schema.org terms
 
-The Dataset node's file formats, added in v1.0.0 as `encodingFormats`, are now `encodingFormat`. This is schema.org's property with several values, one per format, as agreed on moma-management#31. The value is unchanged: the distinct MIME types of the dataset's files, sorted, or `[]`. `dg:encodingFormats` leaves the vocabulary (version 0.8.0) and the context. `contentSizeBytes` is unchanged. MoMa keeps `encodingFormat` from a fresh profile only once its Dataset schema and mapping list it.
+As agreed on moma-management#31, the two totals on the Dataset node use schema.org properties instead of DataGEMS ones:
 
-Backfill `E` now writes `encodingFormat` and removes `encodingFormats` from the Dataset nodes where v1.0.1 or the earlier backfill stored it. The upsert cannot remove a property, so the removal is a `PATCH /nodes/{id}` with a null value, checked on read-back and kept in the ledger, from which a rollback restores it.
+| v1.0.1 | Now |
+|---|---|
+| `contentSizeBytes`: 2114922 | `size`: `{"@type": "sc:QuantitativeValue", "value": 2114922, "unitCode": "AD"}` |
+| `encodingFormats`: `["application/pdf", "text/csv"]` | `encodingFormat`: `["application/pdf", "text/csv"]` |
 
-### Fixed: MIME types and file sizes are no longer English text
+- **`size`** is schema.org's `size`, defined for any CreativeWork, a Dataset included. Its value is a `QuantitativeValue` in bytes: `AD` is the UN/CEFACT code for byte. schema.org's `contentSize` is defined only for a file and is text with its unit (`"2010494 B"`), so it does not fit a Dataset. When no file has a size, as for a database-only dataset, `size` is left out; v1.0.1 gave `contentSizeBytes: null`.
+- **`encodingFormat`** is schema.org's property with several values, one per format. The value is unchanged: the distinct MIME types of the dataset's files, sorted, or `[]`.
 
-The context's default `"@language": "en"` also applied to `encodingFormat` and `contentSize`, so in RDF a file's format came out as `"text/csv"@en`. Both are now declared with `"@language": null` and become plain strings. Only the RDF reading changes: the JSON keys and values stay the same.
+`dg:contentSizeBytes` and `dg:encodingFormats` leave the vocabulary (version 0.8.0) and the context. MoMa stores the size flat, as the number of bytes under `size` (mapping `size: size.value`). It keeps both keys from a fresh profile only once its Dataset schema and mapping list them.
+
+Backfill `E` now writes `size` and `encodingFormat` and removes `contentSizeBytes` and `encodingFormats` from the Dataset nodes where v1.0.1 or the backfill of 30 Nov stored them. The upsert cannot remove a property, so the removal is a `PATCH /nodes/{id}` with null values, checked on read-back. The ledger keeps the old values, so a rollback restores them.
+
+### Fixed: MIME types, file sizes and units are no longer English text
+
+The context's default `"@language": "en"` also applied to `encodingFormat`, `contentSize` and `unitCode`, so in RDF a file's format came out as `"text/csv"@en`. All three are now declared with `"@language": null` and become plain strings. Only the RDF reading changes: the JSON keys and values stay the same.
 
 ## v1.0.1 (30/11/2026)
 

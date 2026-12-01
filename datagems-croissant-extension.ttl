@@ -193,20 +193,9 @@ because schema.org has no bare "country" property -- only compounds such as sc:c
 sc:addressCountry, neither of which fits a dataset-level code."""@en ;
     rdfs:seeAlso sc:countryOfOrigin .
 
-dg:contentSizeBytes
-    a rdf:Property, owl:DatatypeProperty ;
-    rdfs:domain  sc:Dataset ;
-    rdfs:range   xsd:integer ;
-    rdfs:label   "content size in bytes"@en ;
-    rdfs:comment """Total size of the dataset's files in bytes, as a number: the sum of the sc:contentSize
-of its files. The files are its cr:FileObject distributions, top-level or inside a cr:FileSet; a
-FileObject contained in another FileObject, such as a sheet of a workbook, is part of a file and is
-not counted. Absent (null in profiler output) when none of them has a size, as for a dataset made
-only of database tables. Minted rather than reusing sc:contentSize, whose value is text carrying its
-unit ("2010494 B" on each file): a separate name keeps the number and the text apart, in JSON as in
-RDF. The formats of the same files are on the Dataset as sc:encodingFormat, one value per distinct
-MIME type."""@en ;
-    rdfs:seeAlso sc:contentSize , sc:encodingFormat .
+# The Dataset's total file size and formats use schema.org only: sc:size, a
+# sc:QuantitativeValue in bytes (sc:unitCode "AD"), and sc:encodingFormat with one
+# value per format. Vocabulary 0.7.0 had dg:contentSizeBytes for the size.
 
 #################################################################
 #  Field statistics link   (domain: cr:Field)

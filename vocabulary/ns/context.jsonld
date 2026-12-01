@@ -13,7 +13,6 @@
       "@id": "sc:contentSize",
       "@language": null
     },
-    "contentSizeBytes": "dg:contentSizeBytes",
     "country": "dg:country",
     "cr": "http://mlcommons.org/croissant/",
     "creationDate": "dg:creationDate",
@@ -95,6 +94,10 @@
     "topValues": "dg:topValues",
     "transform": "cr:transform",
     "uniqueCount": "dg:uniqueCount",
+    "unitCode": {
+      "@id": "sc:unitCode",
+      "@language": null
+    },
     "uploadedBy": "dg:uploadedBy",
     "variance": "dg:variance",
     "wd": "https://www.wikidata.org/wiki/"

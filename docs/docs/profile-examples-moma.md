@@ -40,6 +40,10 @@ The profiles are in JSON-LD format and extend the [Croissant Metadata Schema](ht
       "@id": "sc:contentSize",
       "@language": null
     },
+    "unitCode": {
+      "@id": "sc:unitCode",
+      "@language": null
+    },
     "conformsTo": "dct:conformsTo",
     "citeAs": "cr:citeAs",
     "column": "cr:column",
@@ -68,7 +72,6 @@ The profiles are in JSON-LD format and extend the [Croissant Metadata Schema](ht
     "transform": "cr:transform",
     "access": "dg:access",
     "uploadedBy": "dg:uploadedBy",
-    "contentSizeBytes": "dg:contentSizeBytes",
     "statistics": "dg:statistics",
     "semanticType": "dg:semanticType",
     "doi": "dg:doi",
@@ -131,7 +134,11 @@ The profiles are in JSON-LD format and extend the [Croissant Metadata Schema](ht
   "access": "",
   "status": "loaded",
   "uploadedBy": "ADMIN",
-  "contentSizeBytes": 2791359,
+  "size": {
+    "@type": "sc:QuantitativeValue",
+    "value": 2791359,
+    "unitCode": "AD"
+  },
   "encodingFormat": [
     "application/pdf",
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -6208,6 +6215,10 @@ What differs from a CSV record set:
       "@id": "sc:contentSize",
       "@language": null
     },
+    "unitCode": {
+      "@id": "sc:unitCode",
+      "@language": null
+    },
     "conformsTo": "dct:conformsTo",
     "citeAs": "cr:citeAs",
     "column": "cr:column",
@@ -6236,7 +6247,6 @@ What differs from a CSV record set:
     "transform": "cr:transform",
     "access": "dg:access",
     "uploadedBy": "dg:uploadedBy",
-    "contentSizeBytes": "dg:contentSizeBytes",
     "statistics": "dg:statistics",
     "semanticType": "dg:semanticType",
     "doi": "dg:doi",
@@ -6307,7 +6317,11 @@ What differs from a CSV record set:
   "access": "",
   "status": "loaded",
   "uploadedBy": "ADMIN",
-  "contentSizeBytes": 3391,
+  "size": {
+    "@type": "sc:QuantitativeValue",
+    "value": 3391,
+    "unitCode": "AD"
+  },
   "encodingFormat": [
     "application/json"
   ],
@@ -6867,19 +6881,22 @@ What differs from a CSV record set:
 The Dataset node carries two totals over the dataset's files, so a dataset can be listed with its
 size and file types without reading its `distribution`:
 
-- `contentSizeBytes`: the sum, in bytes, of the `contentSize` of its `cr:FileObject`s, as a number.
-  `null` when no file has a size, as in a dataset made only of database tables. It is not called
-  `contentSize` because a file's `contentSize` is a string with its unit (`"2010494 B"`).
+- `size`: the sum of the `contentSize` of its `cr:FileObject`s, as a schema.org
+  `QuantitativeValue` in bytes (`unitCode` `AD`, the UN/CEFACT code for byte). Left out when no
+  file has a size, as in a dataset made only of database tables. schema.org's `contentSize` is
+  defined for a file only and is text with its unit (`"2010494 B"`); `size` is defined for any
+  CreativeWork, a Dataset included. MoMa stores the `value` flat, as the Dataset's `size`.
 - `encodingFormat`: the distinct `encodingFormat` values of those files, sorted. `[]` when the
   dataset has no files. Database tables add `text/sql`. It is schema.org's `encodingFormat` with
   several values, one per format, the same property a file carries with one.
 
 Files inside a `cr:FileSet` are counted once, through their own FileObjects, and the FileSet is not
 added on top. A sheet of a workbook is part of a file, so it is not counted. Both totals are in the
-light profile as well as the heavy one. They are `dg:contentSizeBytes` and `sc:encodingFormat`.
+light profile as well as the heavy one. Both are schema.org terms, `sc:size` and `sc:encodingFormat`.
 
-`encodingFormat` and `contentSize` are declared in the context without a language, so a MIME type
-or a file size is a plain string in RDF (`"text/csv"`), not English text (`"text/csv"@en`).
+`encodingFormat`, `contentSize` and `unitCode` are declared in the context without a language, so a
+MIME type, a file size or a unit is a plain string in RDF (`"text/csv"`), not English text
+(`"text/csv"@en`).
 
 ## Semantic types and data quality
 

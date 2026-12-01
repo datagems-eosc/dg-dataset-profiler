@@ -25,9 +25,10 @@ environment, nothing is built in:
   MOMA_CLIENT_ID / MOMA_CLIENT_SECRET.
 
 E reads nothing but the stored graph: the sum of its FileObjects' contentSize
-and their distinct encodingFormat values go on the Dataset node as
-contentSizeBytes and encodingFormat (several values), like a fresh profile. It
-also removes encodingFormats, the name v1.0.1 used for the formats. It needs no pod, LLM or S3, so it
+and their distinct encodingFormat values go on the Dataset node as size (bytes,
+the value of the profile's sc:size) and encodingFormat (several values), like a
+fresh profile. It also removes contentSizeBytes and encodingFormats, the names
+v1.0.1 used for them. It needs no pod, LLM or S3, so it
 runs from anywhere that reaches MoMa:
 
     python scripts/backfill_profiles.py run --env dev --all --only E          # dry run
@@ -71,8 +72,8 @@ DEFAULT_DB_STATEMENT_TIMEOUT_SECONDS = 120
 DEFAULT_DB_MAX_ROWS = 10_000_000
 
 BACKFILLS = ("A", "B", "C", "D", "E")
-# Dataset properties that E takes away: v1.0.1 stored the formats under this name.
-LEGACY_DATASET_TOTAL_KEYS = ("encodingFormats",)
+# Dataset properties that E takes away: v1.0.1 stored the totals under these names.
+LEGACY_DATASET_TOTAL_KEYS = ("contentSizeBytes", "encodingFormats")
 # Backfills that need the profiler's code, and so the Ray pod.
 ENGINE_BACKFILLS = {"A", "B", "C", "D"}
 WRITTEN, CLEAN = "written", "clean"
@@ -314,12 +315,13 @@ def document_stem(name: str) -> str:
 
 
 def dataset_file_totals(graph: Graph) -> dict:
-    """contentSizeBytes and encodingFormat of the Dataset, from its stored FileObjects.
+    """size and encodingFormat of the Dataset node, from its stored FileObjects.
 
     The same rule as dataset_file_totals in profile_components/distribution.py,
     which builds them for a fresh profile: every cr:FileObject except one that
     is contained in another FileObject (a sheet of a workbook); the size in
-    bytes, None when no file has one; the distinct formats, sorted.
+    bytes, None when no file has one; the distinct formats, sorted. The size is
+    the number MoMa stores, i.e. the value of the profile's sc:size.
     """
     file_objects = graph.with_label("cr:FileObject")
     file_object_ids = {f["id"] for f in file_objects}
@@ -333,7 +335,7 @@ def dataset_file_totals(graph: Graph) -> dict:
     ]
     formats = {f.get("properties", {}).get("encodingFormat") for f in files}
     return {
-        "contentSizeBytes": sum(sizes) if sizes else None,
+        "size": sum(sizes) if sizes else None,
         "encodingFormat": sorted(v for v in formats if isinstance(v, str) and v),
     }
 
@@ -1264,15 +1266,15 @@ class Backfiller:
     # -- dataset totals ---------------------------------------------------------------
 
     def _process_dataset_totals(self, dataset_id, graph, delta, entries) -> None:
-        """Fill contentSizeBytes and encodingFormat on the Dataset node where they are absent.
+        """Fill size and encodingFormat on the Dataset node where they are absent.
 
         A stored value is never overwritten. One that differs from what the graph
         gives is reported as skipped_changed, since it means the graph and the
         Dataset node disagree about the files. A blank one ("" or [], which MoMa
         fills in for schema properties a profile left out) counts as absent.
-        Nothing is written for a null contentSizeBytes: the property stays absent.
-        encodingFormats, the name v1.0.1 gave the formats, is removed; the ledger
-        keeps its value, so a rollback puts it back.
+        Nothing is written for a null size: the property stays absent.
+        contentSizeBytes and encodingFormats, the names v1.0.1 used, are removed;
+        the ledger keeps their values, so a rollback puts them back.
         """
         started = time.monotonic()
         stored = graph.nodes[graph.root_id].get("properties", {})

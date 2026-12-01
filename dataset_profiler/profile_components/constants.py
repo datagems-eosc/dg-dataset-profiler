@@ -23,6 +23,8 @@ CONTEXT_TEMPLATE = {
     # they took the default "@language": "en" and came out as "text/csv"@en.
     "encodingFormat": {"@id": "sc:encodingFormat", "@language": None},
     "contentSize": {"@id": "sc:contentSize", "@language": None},
+    # The unit of the Dataset's size ("AD", byte) is a code, not English text.
+    "unitCode": {"@id": "sc:unitCode", "@language": None},
 }
 
 # References Standard
@@ -55,7 +57,6 @@ REFERENCES_TEMPLATE = {
     "transform": "cr:transform",
     "access": "dg:access",
     "uploadedBy": "dg:uploadedBy",
-    "contentSizeBytes": "dg:contentSizeBytes",
     "statistics": "dg:statistics",
     "semanticType": "dg:semanticType",
     "doi": "dg:doi",

@@ -1,4 +1,4 @@
-"""contentSizeBytes and encodingFormat of the Dataset node (UI request of 27 Nov 2026)."""
+"""size and encodingFormat of the Dataset node (UI request of 27 Nov 2026, schema.org terms per moma-management#31)."""
 
 import pytest
 
@@ -6,6 +6,10 @@ from dataset_profiler.profile_components.distribution import (
     content_size_bytes,
     dataset_file_totals,
 )
+
+
+def size(value):
+    return {"@type": "sc:QuantitativeValue", "value": value, "unitCode": "AD"}
 
 
 def file_object(file_id, encoding, size=None, contained_in=None):
@@ -30,7 +34,7 @@ def test_sizes_are_summed_and_formats_are_distinct_and_sorted():
         file_object("c", "application/pdf", "180 B", contained_in="set"),
     ])
     # The file set is not added on top of the files inside it.
-    assert totals == {"contentSizeBytes": 400, "encodingFormat": ["application/pdf", "text/csv"]}
+    assert totals == {"size": size(400), "encodingFormat": ["application/pdf", "text/csv"]}
 
 
 def test_sheets_of_a_workbook_are_not_files():
@@ -40,7 +44,7 @@ def test_sheets_of_a_workbook_are_not_files():
         file_object("book", xls, "5000 B"),
         {"@type": "cr:FileObject", "@id": "s1", "name": "Sheet1", "containedIn": {"@id": "book"}, "encodingFormat": sheet},
     ])
-    assert totals == {"contentSizeBytes": 5000, "encodingFormat": [xls]}
+    assert totals == {"size": size(5000), "encodingFormat": [xls]}
 
 
 def test_database_tables_have_a_format_but_no_size():
@@ -49,12 +53,13 @@ def test_database_tables_have_a_format_but_no_size():
         file_object("t1", "text/sql", contained_in="db"),
         file_object("t2", "text/sql", contained_in="db"),
     ])
-    assert totals == {"contentSizeBytes": None, "encodingFormat": ["text/sql"]}
+    # No size at all, rather than a null one.
+    assert totals == {"encodingFormat": ["text/sql"]}
 
 
 def test_no_files():
-    assert dataset_file_totals([]) == {"contentSizeBytes": None, "encodingFormat": []}
+    assert dataset_file_totals([]) == {"encodingFormat": []}
 
 
 def test_an_empty_file_has_a_size():
-    assert dataset_file_totals([file_object("a", "text/plain", "0 B")])["contentSizeBytes"] == 0
+    assert dataset_file_totals([file_object("a", "text/plain", "0 B")])["size"] == size(0)

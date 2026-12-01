@@ -639,13 +639,13 @@ def test_dataset_totals_come_from_the_stored_files(tmp_path):
     (written,) = moma.written
     assert written["nodes"] == [{
         "id": DATASET, "labels": ["sc:Dataset"],
-        "properties": {"type": "sc:Dataset", "contentSizeBytes": 5300,
+        "properties": {"type": "sc:Dataset", "size": 5300,
                        "encodingFormat": ["application/pdf", SHEET, "text/sql"]},
     }]
     assert written["edges"] == []
     (entry,) = lines(ledger)
     assert entry["backfill"] == "E" and entry["outcome"] == "written" and entry["applied"]
-    assert entry["previous"] == {"contentSizeBytes": None, "encodingFormat": None}
+    assert entry["previous"] == {"size": None, "encodingFormat": None}
     assert moma.patched == []
 
 
@@ -663,22 +663,27 @@ def test_dataset_totals_match_what_a_fresh_profile_computes():
         }
         for n in payload["nodes"] if n["id"] != DATASET
     ]
-    assert bf.dataset_file_totals(bf.Graph(payload)) == dataset_file_totals(croissant)
+    profile = dataset_file_totals(croissant)
+    # MoMa keeps the value of the profile's sc:size, flat (mapping "size: size.value").
+    assert profile["size"] == {"@type": "sc:QuantitativeValue", "value": 5300, "unitCode": "AD"}
+    assert bf.dataset_file_totals(bf.Graph(payload)) == {
+        "size": profile["size"]["value"], "encodingFormat": profile["encodingFormat"],
+    }
 
 
 def test_stored_totals_are_never_overwritten(tmp_path):
-    moma = FakeMoma(files_payload(contentSizeBytes=1, encodingFormat=["application/pdf", SHEET, "text/sql"]))
+    moma = FakeMoma(files_payload(size=1, encodingFormat=["application/pdf", SHEET, "text/sql"]))
     runner, ledger = backfiller(tmp_path, moma, NoEngine(), backfills="E")
     runner.process(DATASET)
 
     assert moma.written == []
     (entry,) = lines(ledger)
     assert entry["outcome"] == "skipped_changed"
-    assert "contentSizeBytes_stored_1_graph_gives_5300" in entry["detail"]
+    assert "size_stored_1_graph_gives_5300" in entry["detail"]
 
 
 def test_matching_totals_are_left_alone_without_a_ledger_line(tmp_path):
-    moma = FakeMoma(files_payload(contentSizeBytes=5300, encodingFormat=["application/pdf", SHEET, "text/sql"]))
+    moma = FakeMoma(files_payload(size=5300, encodingFormat=["application/pdf", SHEET, "text/sql"]))
     runner, ledger = backfiller(tmp_path, moma, NoEngine(), backfills="E")
     runner.process(DATASET)
     assert moma.written == [] and moma.validated == []
@@ -686,11 +691,11 @@ def test_matching_totals_are_left_alone_without_a_ledger_line(tmp_path):
 
 
 def test_blank_stored_totals_count_as_absent(tmp_path):
-    moma = FakeMoma(files_payload(contentSizeBytes="", encodingFormat=""))
+    moma = FakeMoma(files_payload(size="", encodingFormat=""))
     runner, ledger = backfiller(tmp_path, moma, NoEngine(), backfills="E")
     runner.process(DATASET)
-    assert moma.written[0]["nodes"][0]["properties"]["contentSizeBytes"] == 5300
-    assert lines(ledger)[0]["previous"] == {"contentSizeBytes": "", "encodingFormat": ""}
+    assert moma.written[0]["nodes"][0]["properties"]["size"] == 5300
+    assert lines(ledger)[0]["previous"] == {"size": "", "encodingFormat": ""}
 
 
 def test_unknown_size_is_not_written_but_formats_are(tmp_path):
@@ -708,7 +713,7 @@ def test_unknown_size_is_not_written_but_formats_are(tmp_path):
 
     assert moma.written[0]["nodes"][0]["properties"] == {"type": "sc:Dataset", "encodingFormat": ["text/sql"]}
     (entry,) = lines(ledger)
-    assert entry["outcome"] == "written" and entry["detail"] == "contentSizeBytes_unknown"
+    assert entry["outcome"] == "written" and entry["detail"] == "size_unknown"
 
 
 def test_dataset_totals_dry_run_validates_without_writing(tmp_path):
@@ -729,69 +734,72 @@ def test_dataset_totals_roll_back_to_absent(tmp_path, monkeypatch):
     client = SimpleNamespace(patch_node=lambda node_id, properties: patched.update({node_id: properties}))
     monkeypatch.setattr(bf, "_client", lambda env: client)
     bf.rollback(bf.parse_args(["rollback", "--env", "dev", "--ledger", str(ledger.path), "--write"]))
-    assert patched == {DATASET: {"contentSizeBytes": None, "encodingFormat": None}}
+    assert patched == {DATASET: {"size": None, "encodingFormat": None}}
 
 
 V101_FORMATS = ["application/pdf", SHEET, "text/sql"]
+# A Dataset node as v1.0.1 and the backfill of 30 Nov 2026 left it.
+V101 = {"contentSizeBytes": 5300, "encodingFormats": V101_FORMATS}
+CURRENT = {"size": 5300, "encodingFormat": V101_FORMATS}
 
 
-def test_the_v101_name_is_removed_while_the_new_one_is_written(tmp_path):
-    moma = FakeMoma(files_payload(contentSizeBytes=5300, encodingFormats=V101_FORMATS))
+def test_the_v101_names_are_removed_while_the_new_ones_are_written(tmp_path):
+    moma = FakeMoma(files_payload(**V101))
     runner, ledger = backfiller(tmp_path, moma, NoEngine(), backfills="E")
     runner.process(DATASET)
 
-    assert moma.written[0]["nodes"][0]["properties"] == {"type": "sc:Dataset", "encodingFormat": V101_FORMATS}
-    assert moma.patched == [(DATASET, {"encodingFormats": None})]
+    assert moma.written[0]["nodes"][0]["properties"] == {"type": "sc:Dataset", **CURRENT}
+    assert moma.patched == [(DATASET, {"contentSizeBytes": None, "encodingFormats": None})]
     stored = moma.dataset(DATASET)["nodes"][0]["properties"]
-    assert "encodingFormats" not in stored and stored["encodingFormat"] == V101_FORMATS
+    assert stored == {"type": "sc:Dataset", **CURRENT}
     (entry,) = lines(ledger)
     assert entry["outcome"] == "written" and entry["applied"]
-    assert entry["properties"] == {"encodingFormat": V101_FORMATS, "encodingFormats": None}
-    assert entry["previous"] == {"encodingFormat": None, "encodingFormats": V101_FORMATS}
-    assert entry["detail"] == "removed_encodingFormats"
+    assert entry["properties"] == {**CURRENT, "contentSizeBytes": None, "encodingFormats": None}
+    assert entry["previous"] == {"size": None, "encodingFormat": None, **V101}
+    assert entry["detail"] == "removed_contentSizeBytes_encodingFormats"
 
 
-def test_the_v101_name_alone_is_removed_without_an_upsert(tmp_path):
-    moma = FakeMoma(files_payload(contentSizeBytes=5300, encodingFormat=V101_FORMATS, encodingFormats=V101_FORMATS))
+def test_the_v101_names_alone_are_removed_without_an_upsert(tmp_path):
+    moma = FakeMoma(files_payload(**CURRENT, **V101))
     runner, ledger = backfiller(tmp_path, moma, NoEngine(), backfills="E")
     runner.process(DATASET)
 
     assert moma.validated == [] and moma.written == []
-    assert moma.patched == [(DATASET, {"encodingFormats": None})]
+    assert moma.patched == [(DATASET, {"contentSizeBytes": None, "encodingFormats": None})]
     (entry,) = lines(ledger)
     assert entry["outcome"] == "written" and entry["applied"]
-    assert entry["previous"] == {"encodingFormats": V101_FORMATS}
+    assert entry["previous"] == V101
 
 
 def test_a_removal_that_does_not_land_fails(tmp_path):
-    moma = FakeMoma(files_payload(contentSizeBytes=5300, encodingFormat=V101_FORMATS, encodingFormats=V101_FORMATS),
-                    lose_writes=True)
+    moma = FakeMoma(files_payload(**CURRENT, **V101), lose_writes=True)
     runner, ledger = backfiller(tmp_path, moma, NoEngine(), backfills="E")
     runner.process(DATASET)
     (entry,) = lines(ledger)
     assert entry["outcome"] == "failed" and not entry["applied"]
+    assert "property contentSizeBytes is still there" in entry["detail"]
     assert "property encodingFormats is still there" in entry["detail"]
 
 
-def test_the_v101_name_is_only_listed_in_a_dry_run(tmp_path):
-    moma = FakeMoma(files_payload(encodingFormats=V101_FORMATS))
+def test_the_v101_names_are_only_listed_in_a_dry_run(tmp_path):
+    moma = FakeMoma(files_payload(**V101))
     runner, ledger = backfiller(tmp_path, moma, NoEngine(), write=False, backfills="E")
     runner.process(DATASET)
     assert moma.patched == [] and moma.written == []
-    assert "encodingFormats" in moma.dataset(DATASET)["nodes"][0]["properties"]
-    assert lines(ledger)[0]["properties"]["encodingFormats"] is None
+    assert moma.dataset(DATASET)["nodes"][0]["properties"]["contentSizeBytes"] == 5300
+    removed = lines(ledger)[0]["properties"]
+    assert removed["contentSizeBytes"] is None and removed["encodingFormats"] is None
 
 
-def test_rollback_puts_the_v101_name_back(tmp_path, monkeypatch):
-    moma = FakeMoma(files_payload(contentSizeBytes=5300, encodingFormats=V101_FORMATS))
+def test_rollback_puts_the_v101_names_back(tmp_path, monkeypatch):
+    moma = FakeMoma(files_payload(**V101))
     runner, ledger = backfiller(tmp_path, moma, NoEngine(), backfills="E")
     runner.process(DATASET)
     ledger.close()
 
     monkeypatch.setattr(bf, "_client", lambda env: moma)
     bf.rollback(bf.parse_args(["rollback", "--env", "dev", "--ledger", str(ledger.path), "--write"]))
-    stored = moma.dataset(DATASET)["nodes"][0]["properties"]
-    assert stored["encodingFormats"] == V101_FORMATS and "encodingFormat" not in stored
+    assert moma.dataset(DATASET)["nodes"][0]["properties"] == {"type": "sc:Dataset", **V101}
 
 
 def test_e_alone_does_not_load_the_profiler(tmp_path, monkeypatch):
