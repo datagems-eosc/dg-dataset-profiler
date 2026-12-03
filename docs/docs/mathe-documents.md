@@ -100,7 +100,7 @@ The FileObject id is turned into a file here, for now. A generic "FileObject to 
 
 1. The node is read from MoMa, `GET {MOMA_API_URL}/api/nodes/{fileObjectId}`, **with the caller's token**. MoMa answers only if the caller holds `dg_ds-browse` on the file's dataset, and answers 404 otherwise.
 2. The node must be a `cr:FileObject` with `encodingFormat` `application/pdf` and a `.pdf` `contentUrl`. Only PDFs are converted.
-3. `contentUrl` is mapped to the dataset storage: `s3://X` is `/s3/X`, as for the Gateway, and a mounted path (`/s3/dataset/...`), as profiles store it, is taken as it is. Symlinks are resolved, and the file must lie under `DATA_ROOT_PATH` (`/s3/dataset/`) and, when the dataset is known, in that dataset's folder.
+3. `contentUrl` is mapped to the dataset storage: `s3://X` is `/s3/X`, as for the Gateway, and a mounted path (`/s3/dataset/...`), as older profiles store it, is taken as it is. Symlinks are resolved, and the file must lie under `DATA_ROOT_PATH` (`/s3/dataset/`) and, when the dataset is known, in that dataset's folder.
 4. The PDF must open and have at most `DOCUMENT_MAX_PAGES` (300) pages.
 
 ## Modes
@@ -141,7 +141,7 @@ Conversions are kept in Redis for `DOCUMENT_CACHE_TTL_SECONDS` (30 days), keyed 
 | `503` | Ray, the identity provider or the dataset storage unavailable, or `OIDC_ISSUER_URL` / `MOMA_API_URL` not set |
 | `504` | `DOCUMENT_REQUEST_TIMEOUT_SECONDS` exceeded; the conversion goes on and fills the cache |
 
-The first failing FileObject, in request order, gives the error, and its id is in the message.
+The first failing FileObject, in request order, gives the error, and its id is in the message and in `context.fileObjectId`. Every error body is a DataGEMS error object with a stable `code` (e.g. `NOT_A_PDF`, `FILE_OBJECT_NOT_FOUND`, `MOMA_ERROR`), and MoMa's own error is forwarded in `causes`. See [Status & Error Codes](error-codes.md#document-conversion-documents) for every code.
 
 ## Authentication
 
@@ -170,7 +170,7 @@ Set them on both the API and the Ray deployments. Both mount `/s3`. The environm
 | `DOCUMENTS_ALLOWED_ROLES` | Comma-separated realm roles allowed in | `user,dg_user,dg_system` |
 | `MOMA_API_URL` | MoMa's base URL of the environment, e.g. `https://<host>/moma2/v1`; nodes are read from `{MOMA_API_URL}/api/nodes/{id}` | required, no default |
 | `DATA_ROOT_PATH` | The dataset storage; files outside it are refused | (shared with the profiler) |
-| `DOCUMENT_S3_MOUNT` | Where the bucket is mounted, for `s3://` URLs | `/s3` |
+| `S3_MOUNT` | Where the bucket is mounted, for `s3://` URLs (`DOCUMENT_S3_MOUNT` is still read) | `/s3` |
 | `DOCUMENT_MAX_FILES` | Most files per request | `20` |
 | `DOCUMENT_MAX_PAGES` | Most pages in a PDF | `300` |
 | `DOCUMENT_REQUEST_TIMEOUT_SECONDS` | Longest a request waits for its conversions | `240` |

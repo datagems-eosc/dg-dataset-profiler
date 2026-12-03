@@ -33,6 +33,15 @@ runs from anywhere that reaches MoMa:
 
     python scripts/backfill_profiles.py run --env dev --all --only E          # dry run
     python scripts/backfill_profiles.py run --env dev --all --only E --write --confirm-all
+
+F, too, reads only the stored graph (dg-dataset-profiler#49). A FileObject's or
+FileSet's contentUrl, and the Dataset's archivedAt, that name a file by the
+bucket's mount path (/s3/dataset/<id>/a.csv), as profiles did before, are
+rewritten to its URL (s3://dataset/<id>/a.csv), as a fresh profile gives it.
+The change is a PATCH /nodes/{id} of that one property; the ledger keeps the old
+value, so a rollback restores it. Like E, it runs from anywhere that reaches MoMa:
+
+    python scripts/backfill_profiles.py run --env dev --all --only F          # dry run
 """
 
 from __future__ import annotations
@@ -71,9 +80,17 @@ DEFAULT_DB_STATEMENT_TIMEOUT_SECONDS = 120
 # million rows, where every query would just run until the statement timeout.
 DEFAULT_DB_MAX_ROWS = 10_000_000
 
-BACKFILLS = ("A", "B", "C", "D", "E")
+BACKFILLS = ("A", "B", "C", "D", "E", "F")
 # Dataset properties that E takes away: v1.0.1 stored the totals under these names.
 LEGACY_DATASET_TOTAL_KEYS = ("contentSizeBytes", "encodingFormats")
+# Where the bucket is mounted on the pods that profiled the stored datasets, and
+# the properties F rewrites from it to an s3:// URL, by node label.
+S3_MOUNT_PREFIX = "/s3/"
+STORAGE_URL_PROPERTIES = {
+    "cr:FileObject": ("contentUrl",),
+    "cr:FileSet": ("contentUrl",),
+    "sc:Dataset": ("archivedAt",),
+}
 # Backfills that need the profiler's code, and so the Ray pod.
 ENGINE_BACKFILLS = {"A", "B", "C", "D"}
 WRITTEN, CLEAN = "written", "clean"
@@ -295,6 +312,32 @@ def normalize_content_url(url: str) -> str:
     return "/s3/" + url[len("s3://") :] if url.startswith("s3://") else url
 
 
+def storage_url(value: Any) -> Optional[str]:
+    """The s3:// URL of a path under the bucket's mount, or None if it is not one.
+
+    The inverse of normalize_content_url, as storage_url in dataset_profiler/storage.py
+    gives it for a fresh profile.
+    """
+    if isinstance(value, str) and value.startswith(S3_MOUNT_PREFIX) and len(value) > len(S3_MOUNT_PREFIX):
+        return "s3://" + value[len(S3_MOUNT_PREFIX):]
+    return None
+
+
+def storage_url_fixes(graph: Graph) -> list[tuple[dict, str, str, str]]:
+    """(node, property, stored value, URL) for every mount path F rewrites."""
+    fixes = []
+    for node in graph.nodes.values():
+        for label, keys in STORAGE_URL_PROPERTIES.items():
+            if label not in node["labels"]:
+                continue
+            for key in keys:
+                current = node.get("properties", {}).get(key)
+                url = storage_url(current)
+                if url is not None:
+                    fixes.append((node, key, current, url))
+    return fixes
+
+
 def parse_content_size(value: Any) -> Optional[int]:
     """Bytes in a contentSize such as "2010494 B", or None if it is not in that form."""
     match = re.fullmatch(r"\s*(\d+)\s*B\s*", str(value))
@@ -407,10 +450,12 @@ class Delta:
         # Properties to take off existing nodes. The upsert cannot remove one, so
         # they are sent as a PATCH with null values after it.
         self.removals: dict[str, list[str]] = {}
+        # Properties to replace on existing nodes, sent as a PATCH after the upsert.
+        self.patches: dict[str, dict] = {}
 
     @property
     def is_empty(self) -> bool:
-        return not self.nodes and not self.removals
+        return not self.nodes and not self.removals and not self.patches
 
     def _touch(self, node_id: str) -> dict:
         """Reference an existing node with exactly its stored labels.
@@ -446,6 +491,20 @@ class Delta:
             raise MomaError(f"cannot remove properties of unknown node {node_id}")
         removals = self.removals.setdefault(node_id, [])
         removals.extend(k for k in keys if k not in removals)
+
+    def patch_properties(self, node_id: str, properties: dict) -> None:
+        if node_id not in self.graph.nodes:
+            raise MomaError(f"cannot patch properties of unknown node {node_id}")
+        self.patches.setdefault(node_id, {}).update(properties)
+
+    def node_patches(self) -> dict[str, dict]:
+        """The PATCH body of every node: removals as null values, then the new values."""
+        bodies: dict[str, dict] = {}
+        for node_id, keys in self.removals.items():
+            bodies.setdefault(node_id, {}).update({key: None for key in keys})
+        for node_id, properties in self.patches.items():
+            bodies.setdefault(node_id, {}).update(properties)
+        return bodies
 
     def add_converted(self, converted: dict) -> list[str]:
         """Merge a /datasets/convert result in, returning the ids of its new nodes."""
@@ -509,6 +568,13 @@ def verify_written(delta: Delta, after: Graph) -> list[str]:
     for node_id, keys in delta.removals.items():
         stored = after.nodes.get(node_id, {}).get("properties", {})
         problems.extend(f"node {node_id} property {key} is still there" for key in keys if key in stored)
+    for node_id, properties in delta.patches.items():
+        stored = after.nodes.get(node_id, {}).get("properties", {})
+        problems.extend(
+            f"node {node_id} property {key} did not land"
+            for key, expected in properties.items()
+            if not _same_value(stored.get(key), expected)
+        )
     return problems
 
 
@@ -918,6 +984,8 @@ class Backfiller:
                     self._process_record_set(dataset_id, graph, record_set, delta, entries, workdir)
         if "E" in self.options.backfills:
             self._process_dataset_totals(dataset_id, graph, delta, entries)
+        if "F" in self.options.backfills:
+            self._process_storage_urls(dataset_id, graph, delta, entries)
         self._apply(dataset_id, delta, entries)
 
     def _process_record_set(self, dataset_id, graph, record_set, delta, entries, workdir) -> None:
@@ -1314,6 +1382,24 @@ class Backfiller:
             done(SKIPPED_EMPTY, detail=detail)
         # Otherwise both are already stored with the values the graph gives.
 
+    # -- file URLs --------------------------------------------------------------------
+
+    def _process_storage_urls(self, dataset_id, graph, delta, entries) -> None:
+        """Replace mount paths with s3:// URLs, one ledger entry per node changed."""
+        changes: dict[str, tuple[dict, dict, dict]] = {}
+        for node, key, current, url in storage_url_fixes(graph):
+            _, properties, previous = changes.setdefault(node["id"], (node, {}, {}))
+            properties[key] = url
+            previous[key] = current
+        for node_id, (node, properties, previous) in changes.items():
+            started = time.monotonic()
+            delta.patch_properties(node_id, properties)
+            kind = next((label for label in STORAGE_URL_PROPERTIES if label in node["labels"]), "node")
+            entries.append(self._entry(
+                dataset_id, node_id, kind.split(":")[-1], "F", WRITTEN, started,
+                properties=properties, previous=previous,
+            ))
+
     # -- sending the delta ------------------------------------------------------------
 
     def _apply(self, dataset_id: str, delta: Delta, entries: list[dict]) -> None:
@@ -1323,7 +1409,7 @@ class Backfiller:
         payload = delta.payload()
         if self.options.deltas_dir is not None:
             self.options.deltas_dir.mkdir(parents=True, exist_ok=True)
-            saved = {**payload, "removeProperties": delta.removals} if delta.removals else payload
+            saved = {**payload, "patchNodes": delta.node_patches()} if (delta.removals or delta.patches) else payload
             (self.options.deltas_dir / f"{dataset_id}.json").write_text(json.dumps(saved, ensure_ascii=False, indent=1))
         problem = self._send(dataset_id, delta, payload)
         if problem:
@@ -1347,8 +1433,8 @@ class Backfiller:
         try:
             if delta.nodes:
                 self.moma.write(payload)
-            for node_id, keys in delta.removals.items():
-                self.moma.patch_node(node_id, {key: None for key in keys})
+            for node_id, body in delta.node_patches().items():
+                self.moma.patch_node(node_id, body)
         except Exception as e:  # noqa: BLE001 - the read-back below decides what happened
             write_error = f"write: {e}"
         try:
@@ -1394,7 +1480,7 @@ def run(args: argparse.Namespace) -> int:
         deltas_dir=directory / f"{run_id}-deltas",
     )
     moma = _client(args.env)
-    # E alone needs none of the profiler's code, so it also runs outside the pod.
+    # E and F need none of the profiler's code, so they also run outside the pod.
     engine = ProfilerEngine(args.db_statement_timeout, args.db_max_rows) if backfills & ENGINE_BACKFILLS else None
     backfiller = Backfiller(moma, engine, ledger, options, run_id, args.profiler_version)
 
@@ -1463,7 +1549,7 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     run_parser.add_argument("--env", choices=ENVIRONMENTS, required=True)
     run_parser.add_argument("--dataset", action="append", help="dataset id, repeatable")
     run_parser.add_argument("--all", action="store_true", help="every ready dataset")
-    run_parser.add_argument("--only", help="subset of A,B,C,D,E (default: all five)")
+    run_parser.add_argument("--only", help="subset of A,B,C,D,E,F (default: all six)")
     run_parser.add_argument("--limit", type=int, help="process at most this many datasets")
     run_parser.add_argument("--write", action="store_true", help="write to MoMa")
     run_parser.add_argument("--confirm-prod", action="store_true")

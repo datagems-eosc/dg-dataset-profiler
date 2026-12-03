@@ -25,6 +25,28 @@ token payload and more details.
     upstream gateway to do so. Authentication should therefore be relied upon only
     behind a trusted gateway that performs full token validation.
 
+### Shadow check of the stricter rule (issue #47)
+
+The profiler endpoints will move to the same verification as the document
+endpoints: signature, issuer, audience and expiry, plus a privileged realm role
+(`dg_admin`, `dg_system` or `dg_dataset-curator`). Before that is enforced, every
+profiler request is also checked against the new rule, and the result is only
+logged as `Profiler auth shadow check`. The log line carries the caller's
+`azp`, `client_id`, `sub`, audience (`aud`) and realm roles. It also carries
+`current_decision`, what today's check does, and `decision`, what the new rule
+would do: `allow`, `deny_role`, `deny_token` (with `reason`, e.g.
+`InvalidAudienceError`) or `unverifiable`. `would_change` marks the requests the
+switch would affect. The answer is never changed, and the token is never logged.
+
+The check runs whenever `OIDC_ISSUER_URL` is set, also with `ENABLE_AUTH=false`.
+`PROFILER_AUTH_SHADOW=false` turns it off. After the realm's keys could not be
+fetched, it pauses for 5 minutes.
+
+```bash
+kubectl -n athenarc logs deploy/dg-dataset-profiler-api --since=72h \
+  | grep "Profiler auth shadow check"
+```
+
 ### MathE document endpoints
 
 The `/documents` endpoints verify tokens fully: RS256 signature against the

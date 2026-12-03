@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+### Added: shadow check of the stricter `/profiler` authentication
+
+Issue #47 will make the `/profiler` endpoints verify the token (signature, issuer, audience, expiry) and require `dg_admin`, `dg_system` or `dg_dataset-curator`. Today they only decode the token, unverified, and check `client_id == "airflow"`. Before the switch, every `/profiler` request is also evaluated against the new rule, and the outcome is logged as `Profiler auth shadow check`. The log line holds the caller's `azp`, audience and realm roles, today's decision, the new one and whether it would change. Nothing is enforced and the token is never logged. It runs whenever `OIDC_ISSUER_URL` is set, and `PROFILER_AUTH_SHADOW=false` turns it off. The document endpoints' token check is now the shared `verified_claims`.
+
+### Added: errors in the common DataGEMS format
+
+Every `4XX` and `5XX` response now carries a DataGEMS error object (dg-dataset-profiler#48, dg-feature-tracking#9): `source` (`dg-dataset-profiler`), a stable `code`, `visibility` (`user` or `system`), `message`, optional `context`, `correlationId` and `causes`. This covers FastAPI's own errors too: validation errors (`VALIDATION_ERROR`, with the fields in `context.errors`), unknown routes and unexpected exceptions (`INTERNAL_ERROR`, whose text is logged, never returned). When MoMa fails, its error object is forwarded in `causes`; a MoMa body that is not an error object is not copied. The codes are listed in [Status & Error Codes](docs/docs/error-codes.md).
+
+Not breaking: the body keeps `detail` with the same value as before, and statuses are unchanged. Every request now has a correlation id: the caller's `x-tracking-correlation` header, or a new one. It is returned in that header, logged on every line as `correlation_id`, and forwarded to MoMa.
+
+### Changed: files are named by their `s3://` URL
+
+A FileObject's or FileSet's `contentUrl`, and the Dataset's `archivedAt`, now give the file's URL in the bucket instead of the path where the bucket is mounted on the profiler's pods (dg-dataset-profiler#49):
+
+| Before | Now |
+|---|---|
+| `/s3/dataset/<id>/stations_list.csv` | `s3://dataset/<id>/stations_list.csv` |
+| `/s3/dataset/<id>` (`archivedAt`) | `s3://dataset/<id>` |
+
+`/s3/...` is not a URL: it names a file only on a pod that mounts the bucket at `/s3`. `s3://dataset/<id>` is already the form DMM stores in `archivedAt`. The profiler still reads the files through the mount, and the CDD profile keeps the mounted path in `content_url` and `source_file`, because Cross-Dataset Discovery opens the file there. Database connections (`postgresql://...`) and tables (`<db>.public.<table>`) are unchanged.
+
+`S3_MOUNT` (default `/s3`) says where the bucket is mounted; a file outside it keeps its path, as in local runs. It replaces `DOCUMENT_S3_MOUNT`, which is still read.
+
+Backfill `F` rewrites the mounted paths already stored in MoMa, one `PATCH /nodes/{id}` per node. The ledger keeps the old value, so a rollback restores it. DMM (v0.4.5+), the Gateway's file download and `/documents/convert4ap` read both forms, so nothing waits on the backfill; DMM can accept only `s3://` again once it has run.
+
 ### Changed: the dataset's size and formats use schema.org terms
 
 As agreed on moma-management#31, the two totals on the Dataset node use schema.org properties instead of DataGEMS ones:

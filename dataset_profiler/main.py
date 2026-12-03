@@ -7,6 +7,7 @@ from dataset_profiler.configs.config_reader import app_config
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from dataset_profiler.routes.add_routes import initialize_routes
+from dataset_profiler.errors import install_error_handling
 from dataset_profiler.job_manager import ray_client
 from dataset_profiler.version import APP_VERSION
 
@@ -41,6 +42,8 @@ logger.info(
 # )
 
 initialize_routes(app)
+# Every 4XX/5XX in the DataGEMS common error format, with a correlation id.
+install_error_handling(app)
 
 
 @app.on_event("startup")

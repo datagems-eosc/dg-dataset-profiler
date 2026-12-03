@@ -81,6 +81,7 @@ Environment variables can be used to override configuration values. The followin
 | DATAGEMS_TIMESCALE_DB_PASSWORD | TimescaleDB database password | (unset) |
 | DATA_ROOT_PATH | Root path prepended to distribution file paths (mount to S3) | '' |
 | MOUNT_POINT | Prefix prepended to `RawDataPath` connector dataset IDs when resolving raw data on the Ray worker | '' |
+| S3_MOUNT | Where the bucket is mounted. The profile names a file under it by its `s3://` URL (`/s3/dataset/<id>/a.csv` is `s3://dataset/<id>/a.csv`); a file elsewhere keeps its path. `DOCUMENT_S3_MOUNT`, the earlier name, is still read | /s3 |
 | CDD_PROFILE_PATH | Directory where generated CDD profile JSON files are written | '' |
 | RAY_ADDRESS | Address of the Ray head node | ray://ray-head:10001 |
 | REDIS_HOST | Redis host | redis |
@@ -88,6 +89,7 @@ Environment variables can be used to override configuration values. The followin
 | REDIS_DB | Redis database number | 0 |
 | BASE_URL | Root path prefix the API is served under (FastAPI `root_path`) | '' |
 | ENABLE_AUTH | Enable API authentication | false |
+| PROFILER_AUTH_SHADOW | Log, for every profiler request, what the verified-token and role rule of issue #47 would decide, without enforcing it (see [Security](security.md#shadow-check-of-the-stricter-rule-issue-47)). Needs `OIDC_ISSUER_URL` | true |
 | ENABLE_DATA_QUALITY | Enable LLM-based data quality error detection for tabular record sets (see [Data Quality](data-quality.md)) | false |
 | ENABLE_DB_STATISTICS | Compute column statistics of database tables. Every row is read: tables up to 2M rows get exact statistics, larger ones one scan with percentiles from a block sample. Float fill values (\|x\| ≥ 1e30, e.g. -9e33) count as missing | false |
 | DATA_QUALITY_LLM_PROVIDER | LLM provider for data quality detection (`scayle` or `bedrock`) | scayle |

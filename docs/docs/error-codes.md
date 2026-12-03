@@ -2,26 +2,88 @@
 
 This page documents the status codes and error messages that may be returned by the Dataset Profiler API.
 
-## HTTP Status Codes
+## Error responses
 
-The Dataset Profiler API uses standard HTTP status codes to indicate the success or failure of requests:
+Every `4XX` and `5XX` response has a JSON body in the common DataGEMS error format ([dg-feature-tracking#9](https://github.com/datagems-eosc/dg-feature-tracking/issues/9)):
 
-| Status Code | Description |
-|-------------|-------------|
-| 200 | OK - The request was successful |
-| 401 | Unauthorized - Authentication is enabled and the JWT token is missing or invalid |
-| 403 | Forbidden - The JWT token is valid but the `client_id` claim is not `airflow` |
-| 404 | Not Found - The requested resource does not exist |
-| 422 | Unprocessable Entity - The request body failed validation (e.g. missing or malformed fields) |
-| 500 | Internal Server Error - An error occurred on the server |
-| 503 | Service Unavailable - The Ray cluster is currently unavailable; retry shortly |
+```json
+{
+  "source": "dg-dataset-profiler",
+  "code": "FILE_OBJECT_NOT_FOUND",
+  "visibility": "user",
+  "message": "FileObject 5b2d8f17-… was not found, or the caller may not see it",
+  "context": { "fileObjectId": "5b2d8f17-…" },
+  "correlationId": "4f0c2a…",
+  "causes": [
+    { "statusCode": 404, "source": "moma-management", "code": "…", "visibility": "user", "message": "…" }
+  ],
+  "detail": "FileObject 5b2d8f17-… was not found, or the caller may not see it"
+}
+```
 
-These are the codes of the `/profiler` endpoints. The `/documents` endpoints also answer `400` (not a PDF), `424` (MoMa unreachable) and `504` (conversion longer than 240 s), and their `401`/`403` follow Keycloak tokens rather than Airflow's `client_id`. See [MathE Document Endpoints](mathe-documents.md#status-codes).
+| Field | Meaning |
+|---|---|
+| `source` | Always `dg-dataset-profiler` |
+| `code` | Stable error code, listed below. Codes are never renamed or reused, so callers may build logic on them |
+| `visibility` | `user`: the message is written for end users and the UI may show it as is. `system`: for integrators and operators; the UI shows a generic message |
+| `message` | Short description in English |
+| `context` | Optional structured details: the FileObject or dataset id, limits, the invalid fields |
+| `correlationId` | The request's log id: the caller's `x-tracking-correlation` header, or a new id. Also returned in that response header. Quote it when reporting a problem |
+| `causes` | When a called service failed (MoMa): its error object with its `statusCode`, then its own `causes`. The last entry is the initial cause. A body that is not an error object is never copied; an `UPSTREAM_ERROR` entry is added instead |
+| `detail` | The response body from before the common format, kept for existing callers: the message, or for `VALIDATION_ERROR` FastAPI's list of field errors |
 
-!!! note "Validation errors"
+Error bodies never contain stack traces, exception text, hosts, paths or tokens. Those go to the logs under the `correlationId`.
 
-    Request body validation is handled by FastAPI/Pydantic and returns a `422`
-    response with a detailed list of the offending fields, rather than a `400`.
+The HTTP status stays the main signal: `400`/`422` invalid request, `401` missing or invalid token, `403` not allowed, `404` not found, `424` MoMa failed, `500` unexpected error, `503` a dependency or setting is unavailable, `504` timeout.
+
+## Error codes
+
+### Any endpoint
+
+| Code | Status | Visibility | Meaning | What the caller can do |
+|---|---|---|---|---|
+| `VALIDATION_ERROR` | 422 | user | The request body, path or query is not valid. `context.errors` lists the fields (`field`, `message`). | Fix the listed fields and send the request again. |
+| `ROUTE_NOT_FOUND` | 404 | system | No endpoint has this path. | Check the path and the service's base URL. |
+| `METHOD_NOT_ALLOWED` | 405 | system | The endpoint exists but not for this HTTP method. | Use the method the API reference gives. |
+| `SERVICE_NOT_CONFIGURED` | 503 | system | A setting this request needs is missing on the deployment (MoMa URL, identity provider or dataset storage). | Report it with the correlationId: the deployment must be fixed. |
+| `INTERNAL_ERROR` | 500 | system | An unexpected error. Its details are in the logs. | Retry; if it persists, report it with the correlationId. |
+| `HTTP_ERROR` | any | system | Any other error status not covered by a code on this page (the response's own status applies). | Read the message. |
+
+### Profiling (`/profiler`)
+
+| Code | Status | Visibility | Meaning | What the caller can do |
+|---|---|---|---|---|
+| `UNAUTHENTICATED` | 401 | system | The token is missing or invalid. | Send a valid access token in the `Authorization: Bearer` header. |
+| `FORBIDDEN` | 403 | system | The token is not allowed to call these endpoints, or none was sent. | Call with a token of an allowed client. |
+| `RAY_UNAVAILABLE` | 503 | system | The Ray cluster that runs profiling and conversion is unavailable. The API reconnects on its own. | Retry shortly. |
+| `PROFILE_NOT_FOUND` | 404 | system | No profile for this job id: the job is unknown, still running or failed. | Check `/profiler/job_status/{id}` and retry once it is ready. |
+
+### Document conversion (`/documents`)
+
+| Code | Status | Visibility | Meaning | What the caller can do |
+|---|---|---|---|---|
+| `AUTH_TOKEN_MISSING` | 401 | system | No bearer token was sent. | Send an access token in the `Authorization: Bearer` header. |
+| `AUTH_TOKEN_INVALID` | 401 | system | The token's signature, issuer, audience or expiry is not valid. | Get a new token for this environment's realm and audience. |
+| `AUTH_ROLE_REQUIRED` | 403 | user | The caller has none of the roles allowed to convert documents. `context.roles` lists them. | Ask an administrator for one of the roles. |
+| `AUTH_UNAVAILABLE` | 503 | system | The identity provider's signing keys cannot be fetched. | Retry shortly. |
+| `INVALID_AP` | 422 | system | The Analytical Pattern has no single `Document_Convert_Operator`, or its inputs and outputs do not match. | Fix the AP; the message names the problem. |
+| `TOO_MANY_FILES` | 422 | user | More files than `DOCUMENT_MAX_FILES` in one request. `context` has `requested` and `max`. | Split the files over several requests. |
+| `INVALID_DATASET_ID` | 422 | user | The dataset id is not a UUID. | Send the dataset's UUID. |
+| `FILE_OBJECT_NOT_FOUND` | 404 | user | The FileObject does not exist, or the caller may not see it. MoMa's error, if any, is in `causes`. | Check the id and the caller's access to the dataset. |
+| `FILE_OBJECT_ACCESS_DENIED` | 403 | user | MoMa refused the caller access to the FileObject. MoMa's error, if any, is in `causes`. | Ask for access to the dataset. |
+| `NOT_A_FILE_OBJECT` | 400 | user | The id names a node that is not a `cr:FileObject`. | Send the id of a FileObject. |
+| `NOT_A_PDF` | 400 | user | The FileObject is not a PDF; only PDFs are converted. | Send PDF FileObjects only. |
+| `FILE_NOT_ON_STORAGE` | 400 | user | The FileObject's `contentUrl` is not a file on the dataset storage, or lies outside it. | Only files uploaded to a DataGEMS dataset can be converted. |
+| `FILE_NOT_IN_DATASET` | 400 | user | The FileObject is not a file of the named dataset. | Name the dataset that holds the file, or leave the dataset out. |
+| `FILE_MISSING_ON_STORAGE` | 404 | user | The FileObject's file is missing on the dataset storage. | Report it: the dataset's files are incomplete. |
+| `PDF_UNREADABLE` | 400 | user | The PDF cannot be opened. | Check the file; it may be damaged or encrypted. |
+| `PDF_TOO_MANY_PAGES` | 400 | user | The PDF has more pages than `DOCUMENT_MAX_PAGES`. `context` has `pages` and `maxPages`. | Split the document. |
+| `CONVERSION_TIMEOUT` | 504 | user | The conversion takes longer than the request timeout (`context.timeoutSeconds`). It goes on and fills the cache. | Retry later: finished files are then served from the cache. |
+| `MOMA_UNREACHABLE` | 424 | system | MoMa could not be reached to look the FileObjects up. | Retry shortly. |
+| `MOMA_ERROR` | 424 | system | MoMa answered with an error or an unreadable answer. `causes` holds MoMa's error. | See `causes`; retry if MoMa was unavailable. |
+| `RAY_UNAVAILABLE` | 503 | system | As for `/profiler`. | Retry shortly. |
+
+A file whose conversion fails on the vision model's side does not fail the request: the error is reported on that file only, in its Markdown `ResultType` node (`convert4ap`) or its `error` field (`convert`).
 
 ## Job Status Codes
 
@@ -47,60 +109,45 @@ The following status codes are returned by the `/profiler/runner_status/{profile
 | failed | The job has failed |
 | unknown | The job ID is not recognized |
 
-## Common Error Messages
+## Examples
 
-### 422 Unprocessable Entity
+### 422 Validation error
 
 ```json
 {
-  "detail": [
-    {
-      "loc": ["body", "profile_specification", "name"],
-      "msg": "Field required",
-      "type": "missing"
-    }
-  ]
+  "source": "dg-dataset-profiler",
+  "code": "VALIDATION_ERROR",
+  "visibility": "user",
+  "message": "The request is not valid.",
+  "context": { "errors": [ { "field": "profile_specification.name", "message": "Field required" } ] },
+  "correlationId": "9b1e…",
+  "causes": [],
+  "detail": [ { "loc": ["body", "profile_specification", "name"], "msg": "Field required", "type": "missing" } ]
 }
 ```
 
-This error occurs when the profile specification in the request body is not properly formatted or is missing required fields. FastAPI/Pydantic returns a `422` with a list pinpointing each invalid field.
-
-### 404 Not Found
+### 503 Ray unavailable
 
 ```json
 {
-  "detail": "No profile found for the given job ID. Profiling might still be in progress."
-}
-```
-
-This error occurs when trying to retrieve a profile that doesn't exist or isn't ready yet.
-
-### 500 Internal Server Error
-
-```json
-{
-  "detail": "An error occurred while processing the dataset"
-}
-```
-
-This error indicates a server-side issue that prevented the profiling job from completing successfully.
-
-### 503 Service Unavailable
-
-```json
-{
+  "source": "dg-dataset-profiler",
+  "code": "RAY_UNAVAILABLE",
+  "visibility": "system",
+  "message": "Ray cluster is currently unavailable. Please retry shortly.",
+  "correlationId": "2c7d…",
+  "causes": [],
   "detail": "Ray cluster is currently unavailable. Please retry shortly."
 }
 ```
 
-This error is returned by `POST /profiler/trigger_profile` and `GET /profiler/runner_status/{profile_job_id}` when the Ray cluster cannot be reached. The API stays up and reconnects to Ray automatically, so retrying the request shortly typically succeeds.
+Returned by `POST /profiler/trigger_profile`, `GET /profiler/runner_status/{profile_job_id}` and the document endpoints. The API stays up and reconnects to Ray on its own, so a retry shortly after usually succeeds.
 
 ## Troubleshooting
 
 
 ### "No profile found" Error
 
-If you receive a "No profile found" error when trying to retrieve a profile:
+If you receive `PROFILE_NOT_FOUND` when trying to retrieve a profile:
 
 1. Check the job status using the `/profiler/job_status/{profile_job_id}` endpoint
 2. If the status is not "LIGHT_PROFILE_READY" or "HEAVY_PROFILES_READY", wait for the job to complete
@@ -116,7 +163,7 @@ If you receive a `422` validation error:
 
 ## Logging
 
-For more detailed error information, check the service logs. The logging level can be configured in the service configuration file.
+Every log line of a request carries its `correlation_id`, the `correlationId` of the error response. Search the logs for it to find the full details of an error. The logging level can be configured in the service configuration file.
 
 ## Support
 

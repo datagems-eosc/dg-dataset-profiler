@@ -22,10 +22,11 @@ from typing import Optional
 
 import jwt
 import requests
-from fastapi import HTTPException, Security, status
+from fastapi import Security
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from dataset_profiler.configs.config_logging import logger
+from dataset_profiler.errors import ServiceError
 
 DEFAULT_AUDIENCE = "dataset-profiler-api"
 DEFAULT_ALLOWED_ROLES = "user,dg_user,dg_system"
@@ -48,8 +49,7 @@ def oidc_issuer() -> str:
     issuer = os.environ.get("OIDC_ISSUER_URL")
     if not issuer:
         logger.error("OIDC_ISSUER_URL is not set, tokens cannot be verified")
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                            detail="Authentication service is not configured")
+        raise ServiceError("SERVICE_NOT_CONFIGURED", "Authentication service is not configured")
     return issuer.rstrip("/")
 
 
@@ -74,27 +74,29 @@ def _jwks_client(issuer: str, verify_ssl: bool) -> jwt.PyJWKClient:
                            timeout=10, ssl_context=ssl_context)
 
 
-def _unauthorized(detail: str) -> HTTPException:
-    return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail,
-                         headers={"WWW-Authenticate": "Bearer"})
+def _unauthorized(code: str, detail: str) -> ServiceError:
+    return ServiceError(code, detail, headers={"WWW-Authenticate": "Bearer"})
 
 
-def verify_token(token: str) -> dict:
-    """The token's claims, or an HTTPException (401, 403 or 503)."""
+def verified_claims(token: str, log_rejections: bool = True) -> dict:
+    """The claims of a token whose signature, issuer, audience and expiry are valid.
+
+    Raises ServiceError (401 or 503); the PyJWT or network error is its ``__cause__``.
+    """
     issuer = oidc_issuer()
     try:
         signing_key = _jwks_client(issuer, _env_flag("OIDC_VERIFY_SSL", "true")) \
             .get_signing_key_from_jwt(token)
     except (requests.RequestException, KeyError, ValueError, jwt.PyJWKClientConnectionError) as e:
         logger.error("Cannot fetch the identity provider's signing keys", issuer=issuer, error=str(e))
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                            detail="Authentication service is unavailable")
+        raise ServiceError("AUTH_UNAVAILABLE", "Authentication service is unavailable") from e
     except jwt.PyJWTError as e:
-        logger.warning("Token rejected before signature check", error=str(e))
-        raise _unauthorized("Invalid authentication token")
+        if log_rejections:
+            logger.warning("Token rejected before signature check", error=str(e))
+        raise _unauthorized("AUTH_TOKEN_INVALID", "Invalid authentication token") from e
 
     try:
-        claims = jwt.decode(
+        return jwt.decode(
             token,
             signing_key.key,
             algorithms=["RS256"],
@@ -103,16 +105,22 @@ def verify_token(token: str) -> dict:
             options={"require": ["exp", "iss", "aud"]},
         )
     except jwt.PyJWTError as e:
-        logger.warning("Token rejected", error=str(e))
-        raise _unauthorized("Invalid authentication token")
+        if log_rejections:
+            logger.warning("Token rejected", error=str(e))
+        raise _unauthorized("AUTH_TOKEN_INVALID", "Invalid authentication token") from e
 
+
+def verify_token(token: str) -> dict:
+    """The token's claims, or a ServiceError (401, 403 or 503)."""
+    claims = verified_claims(token)
     roles = set((claims.get("realm_access") or {}).get("roles") or [])
     accepted = allowed_roles() | PRIVILEGED_ROLES
     if not roles & accepted:
         logger.warning("Caller lacks the required role", user_id=claims.get("sub"),
                        client_id=claims.get("azp"), roles=sorted(roles))
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
-                            detail=f"One of these roles is required: {', '.join(sorted(accepted))}")
+        raise ServiceError("AUTH_ROLE_REQUIRED",
+                           f"One of these roles is required: {', '.join(sorted(accepted))}",
+                           context={"roles": sorted(accepted)})
     return claims
 
 
@@ -130,5 +138,5 @@ def require_document_access(
     if not is_documents_auth_enabled():
         return None
     if credentials is None or not credentials.credentials:
-        raise _unauthorized("Missing bearer token")
+        raise _unauthorized("AUTH_TOKEN_MISSING", "Missing bearer token")
     return verify_token(credentials.credentials)

@@ -1,6 +1,6 @@
 import uuid
 import ray
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, Depends
 from enum import Enum
 from pydantic import BaseModel
 from typing import Optional, Dict, Any
@@ -11,6 +11,7 @@ from dataset_profiler.job_manager.profile_job import profile_job, endpoint_speci
 from dataset_profiler.schemas.specification import ProfilingRequest
 from dataset_profiler.configs.config_logging import logger
 from dataset_profiler.routes.auth import validate_token, get_token_if_enabled
+from dataset_profiler.errors import ServiceError
 
 
 router = APIRouter(
@@ -77,10 +78,8 @@ async def trigger_dataset_profiling(
     # restarted). This lets jobs succeed again automatically without an API restart.
     if not ray_client.ensure_connection():
         logger.error("Ray cluster unavailable, cannot submit profiling job", ingestion_job_id=ingestion_job_id)
-        raise HTTPException(
-            status_code=503,
-            detail="Ray cluster is currently unavailable. Please retry shortly.",
-        )
+        raise ServiceError("RAY_UNAVAILABLE",
+                           "Ray cluster is currently unavailable. Please retry shortly.")
 
     job_storing.store_job_status(ingestion_job_id, job_storing.JobStatus.SUBMITTING)
     job_storing.store_job_dataset_id(ingestion_job_id, str(profile_req.profile_specification.id))
@@ -147,10 +146,8 @@ async def get_runner_status(
 
     if not ray_client.ensure_connection():
         logger.warning("Ray cluster unavailable while checking runner status", profile_job_id=profile_job_id)
-        raise HTTPException(
-            status_code=503,
-            detail="Ray cluster is currently unavailable. Please retry shortly.",
-        )
+        raise ServiceError("RAY_UNAVAILABLE",
+                           "Ray cluster is currently unavailable. Please retry shortly.")
 
     try:
         ready, _ = ray.wait([obj_ref], timeout=0)
@@ -232,7 +229,7 @@ async def get_profile(
       * cdd_profile: Profile used by the Cross-Dataset Discovery service
 
     ## Raises
-    * **HTTPException**: 404 Not Found if no profile exists for the given job ID or if profiling is still in progress
+    * **ServiceError** (`PROFILE_NOT_FOUND`): 404 Not Found if no profile exists for the given job ID or if profiling is still in progress
 
     ## Example
     ```json
@@ -259,8 +256,9 @@ async def get_profile(
     if response is None:
         logger.warning("No profile found for the given job ID. Profiling might still be running.",
                        profile_job_id=profile_job_id)
-        raise HTTPException(status_code=404, detail="No profile found for the given job ID. "
-                                                    "Profiling might still be in progress.")
+        raise ServiceError("PROFILE_NOT_FOUND", "No profile found for the given job ID. "
+                                                "Profiling might still be in progress.",
+                           context={"profileJobId": profile_job_id})
 
     logger.info("Found profile entry", profile_job_id=profile_job_id)
     return response

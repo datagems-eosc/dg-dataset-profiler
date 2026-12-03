@@ -8,6 +8,7 @@ from dataset_profiler.profile_components.record_set.db.database_connector import
     DatagemsPostgres,
 )
 from dataset_profiler.configs.config_logging import logger
+from dataset_profiler.storage import storage_url
 from dataset_profiler.utilities import file_sha256
 
 DATASET_ROOT_PATH = os.environ.get("DATA_ROOT_PATH", "")
@@ -103,6 +104,8 @@ class DistributionFileObject:
         self.name = name
         self.description = description
         self.content_size = content_size
+        # Where the profiler reads the file (the mounted path); the profile
+        # gives its s3:// URL instead, see to_dict.
         self.content_url = content_url
         self.encoding_format = encoding_format
         self.sha256_check = sha256_check
@@ -116,7 +119,7 @@ class DistributionFileObject:
             "name": self.name,
             "description": self.description,
             "contentSize": self.content_size,
-            "contentUrl": self.content_url,
+            "contentUrl": storage_url(self.content_url),
             "encodingFormat": self.encoding_format,
             "sha256": self.sha256_check,
         }
@@ -297,7 +300,7 @@ class DistributionFileSet:
             "@id": self.id,
             "name": self.name,
             "contentSize": self.content_size,
-            "contentUrl": self.content_url,
+            "contentUrl": storage_url(self.content_url),
             "encodingFormat": self.encoding_format,
             "includes": self.includes,
         }

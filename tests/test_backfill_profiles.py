@@ -832,3 +832,120 @@ def test_hosts_are_not_built_in(monkeypatch):
     assert bf._moma_base_url() == "https://moma.test/moma2/v1/api"
     monkeypatch.setenv("MOMA_TOKEN_URL", "https://idp.test/token")
     assert bf._token_url() == "https://idp.test/token"
+
+
+# -- F: file URLs instead of mount paths (dg-dataset-profiler#49) -----------------------
+
+MOUNTED = "/s3/dataset/abc"
+
+
+def mounted_payload(**dataset_properties):
+    return {
+        "nodes": [
+            node(DATASET, ["sc:Dataset"], type="sc:Dataset", archivedAt="s3://dataset/abc", **dataset_properties),
+            node("set-1", ["PDFSet", "Data", "cr:FileSet"], contentUrl=f"{MOUNTED}/pdfs"),
+            node("pdf-1", PDF_LABELS, contentUrl=f"{MOUNTED}/pdfs/a.pdf", contentSize="120 B"),
+            node(FILE, CSV_LABELS, contentUrl=f"{MOUNTED}/cities.csv", contentSize="10 B"),
+            node("done", CSV_LABELS, contentUrl="s3://dataset/abc/stations.csv"),
+            node("db", ["Data", "RelationalDatabase", "dg:DatabaseConnection"],
+                 contentUrl="postgresql://10.0.0.1:5432/ds_abc"),
+            node("table", ["Data", "Table", "cr:FileObject"], contentUrl="ds_abc.public.observations"),
+        ],
+        "edges": [
+            edge(DATASET, "set-1", "distribution"),
+            edge("pdf-1", "set-1", "containedIn"),
+            edge("table", "db", "containedIn"),
+        ],
+    }
+
+
+def test_mount_paths_become_s3_urls_and_nothing_else_changes(tmp_path):
+    moma = FakeMoma(mounted_payload())
+    runner, ledger = backfiller(tmp_path, moma, NoEngine(), backfills="F")
+    runner.process(DATASET)
+
+    assert moma.validated == [] and moma.written == []
+    assert sorted(moma.patched) == sorted([
+        ("set-1", {"contentUrl": "s3://dataset/abc/pdfs"}),
+        ("pdf-1", {"contentUrl": "s3://dataset/abc/pdfs/a.pdf"}),
+        (FILE, {"contentUrl": "s3://dataset/abc/cities.csv"}),
+    ])
+    stored = {n["id"]: n["properties"] for n in moma.dataset(DATASET)["nodes"]}
+    assert stored[FILE] == {"contentUrl": "s3://dataset/abc/cities.csv", "contentSize": "10 B"}
+    assert stored["db"]["contentUrl"] == "postgresql://10.0.0.1:5432/ds_abc"
+    assert stored["table"]["contentUrl"] == "ds_abc.public.observations"
+
+    entries = {e["node_id"]: e for e in lines(ledger)}
+    assert set(entries) == {"set-1", "pdf-1", FILE}
+    assert entries[FILE]["backfill"] == "F" and entries[FILE]["outcome"] == "written" and entries[FILE]["applied"]
+    assert entries[FILE]["node_kind"] == "FileObject" and entries["set-1"]["node_kind"] == "FileSet"
+    assert entries[FILE]["previous"] == {"contentUrl": f"{MOUNTED}/cities.csv"}
+
+
+def test_a_mounted_archived_at_is_rewritten_with_the_v101_removals_in_one_patch(tmp_path):
+    payload = mounted_payload(**V101)
+    payload["nodes"][0]["properties"]["archivedAt"] = MOUNTED
+    moma = FakeMoma(payload)
+    runner, ledger = backfiller(tmp_path, moma, NoEngine(), backfills="EF")
+    runner.process(DATASET)
+
+    patches = dict(moma.patched)
+    assert patches[DATASET] == {"contentSizeBytes": None, "encodingFormats": None, "archivedAt": "s3://dataset/abc"}
+    entry = next(e for e in lines(ledger) if e["backfill"] == "F" and e["node_id"] == DATASET)
+    assert entry["node_kind"] == "Dataset" and entry["previous"] == {"archivedAt": MOUNTED}
+
+
+def test_file_urls_dry_run_changes_nothing(tmp_path):
+    moma = FakeMoma(mounted_payload())
+    runner, ledger = backfiller(tmp_path, moma, NoEngine(), write=False, backfills="F")
+    runner.process(DATASET)
+    assert moma.patched == []
+    assert all(not e["applied"] for e in lines(ledger))
+
+
+def test_file_urls_that_do_not_land_fail(tmp_path):
+    moma = FakeMoma(mounted_payload(), lose_writes=True)
+    runner, ledger = backfiller(tmp_path, moma, NoEngine(), backfills="F")
+    runner.process(DATASET)
+    entries = lines(ledger)
+    assert entries and all(e["outcome"] == "failed" and not e["applied"] for e in entries)
+    assert f"node {FILE} property contentUrl did not land" in entries[0]["detail"]
+
+
+def test_file_urls_roll_back_to_the_mount_paths(tmp_path, monkeypatch):
+    moma = FakeMoma(mounted_payload())
+    runner, ledger = backfiller(tmp_path, moma, NoEngine(), backfills="F")
+    runner.process(DATASET)
+    ledger.close()
+
+    patched = {}
+    client = SimpleNamespace(patch_node=lambda node_id, properties: patched.update({node_id: properties}))
+    monkeypatch.setattr(bf, "_client", lambda env: client)
+    bf.rollback(bf.parse_args(["rollback", "--env", "dev", "--ledger", str(ledger.path), "--write"]))
+    assert patched == {
+        "set-1": {"contentUrl": f"{MOUNTED}/pdfs"},
+        "pdf-1": {"contentUrl": f"{MOUNTED}/pdfs/a.pdf"},
+        FILE: {"contentUrl": f"{MOUNTED}/cities.csv"},
+    }
+
+
+def test_already_converted_datasets_need_no_write(tmp_path):
+    payload = mounted_payload()
+    for stored in payload["nodes"]:
+        url = stored["properties"].get("contentUrl", "")
+        if url.startswith("/s3/"):
+            stored["properties"]["contentUrl"] = "s3://" + url[len("/s3/"):]
+    moma = FakeMoma(payload)
+    runner, ledger = backfiller(tmp_path, moma, NoEngine(), backfills="F")
+    runner.process(DATASET)
+    assert moma.patched == [] and lines(ledger) == []
+
+
+@pytest.mark.parametrize("path", [f"{MOUNTED}/cities.csv", f"{MOUNTED}/pdfs", MOUNTED])
+def test_file_urls_match_what_a_fresh_profile_gives(path, monkeypatch):
+    from dataset_profiler.storage import storage_url
+
+    monkeypatch.delenv("S3_MOUNT", raising=False)
+    monkeypatch.delenv("DOCUMENT_S3_MOUNT", raising=False)
+    assert bf.storage_url(path) == storage_url(path)
+    assert bf.normalize_content_url(bf.storage_url(path)) == path

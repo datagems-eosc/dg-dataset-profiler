@@ -24,6 +24,7 @@ from fastapi.testclient import TestClient
 from dataset_profiler.document_processing import file_objects, markdown_cache
 from dataset_profiler.document_processing.service import ConversionMode, ConvertResult
 from dataset_profiler.document_processing.vlm_transcription import TranscriptionError
+from dataset_profiler.errors import install_error_handling
 from dataset_profiler.job_manager import document_job
 from dataset_profiler.routes import document_auth, documents
 
@@ -73,6 +74,7 @@ class FakeMoMa:
 
     def __init__(self):
         self.nodes, self.calls, self.down = {}, [], False
+        self.answer = None    # (status, body) for every request, instead of the nodes
 
     def add_pdf(self, node_id, content_url, encoding="application/pdf", **properties):
         self.nodes[node_id] = {"id": node_id, "labels": ["cr:FileObject"], "properties": {
@@ -82,6 +84,15 @@ class FakeMoMa:
         self.calls.append((url, headers))
         if self.down:
             raise requests.ConnectionError("connection refused")
+        if self.answer is not None:
+            status, body = self.answer
+
+            def body_json():
+                if isinstance(body, str):
+                    raise ValueError("not JSON")
+                return body
+            return SimpleNamespace(status_code=status, ok=status < 400, json=body_json,
+                                   text=body if isinstance(body, str) else "")
         node = self.nodes.get(url.rsplit("/", 1)[-1])
         return SimpleNamespace(status_code=200 if node else 404, ok=node is not None,
                                json=lambda: node, text="")
@@ -180,6 +191,7 @@ def app(monkeypatch, moma, redis, converted, ray):
         key=SIGNING_KEY.public_key()))
     monkeypatch.setattr(document_auth, "_jwks_client", lambda issuer, verify_ssl: keys)
     application = FastAPI()
+    install_error_handling(application)
     application.include_router(documents.router)
     return application
 
@@ -609,3 +621,82 @@ def test_a_missing_moma_url_is_503_not_a_built_in_host(client, monkeypatch):
     response = client.post("/documents/convert", headers=auth(), json={"fileObjectIds": [FILE_B]})
     assert response.status_code == 503
     assert "MoMa" in response.json()["detail"]
+
+
+# --- common error format (dg-feature-tracking#9) ---------------------------------------------
+
+def assert_error(response, status, code, visibility):
+    body = response.json()
+    assert response.status_code == status, body
+    assert body["source"] == "dg-dataset-profiler"
+    assert (body["code"], body["visibility"]) == (code, visibility)
+    assert body["message"] and body["detail"] == body["message"]
+    assert body["correlationId"] == response.headers["x-tracking-correlation"]
+    return body
+
+
+def test_errors_use_the_common_format(client, moma):
+    assert_error(post_ap(client, make_ap(files=("nope",))), 404, "FILE_OBJECT_NOT_FOUND", "user")
+
+
+def test_moma_error_object_is_forwarded_in_causes(client, moma):
+    root = {"source": "graph-db", "code": "DOWN", "visibility": "system", "message": "graph down"}
+    moma.answer = (500, {"source": "moma-management", "code": "NODE_LOOKUP_FAILED",
+                         "visibility": "system", "message": "lookup failed", "causes": [root]})
+    body = assert_error(post_ap(client, make_ap()), 424, "MOMA_ERROR", "system")
+    assert body["context"] == {"fileObjectId": FILE_A}
+    assert body["causes"] == [
+        {"statusCode": 500, "source": "moma-management", "code": "NODE_LOOKUP_FAILED",
+         "visibility": "system", "message": "lookup failed"},
+        root,
+    ]
+
+
+def test_a_moma_body_that_is_no_error_object_is_not_copied(client, moma):
+    moma.answer = (502, "<html>Bad gateway at 10.0.0.7:8080</html>")
+    response = post_ap(client, make_ap())
+    body = assert_error(response, 424, "MOMA_ERROR", "system")
+    assert body["causes"] == [{"statusCode": 502, "source": "moma-management", "code": "UPSTREAM_ERROR",
+                               "visibility": "system",
+                               "message": "moma-management answered 502 without an error object"}]
+    assert "10.0.0.7" not in response.text
+
+
+def test_moma_404_error_object_is_kept_as_the_cause(client, moma):
+    moma.answer = (404, {"source": "moma-management", "code": "NOT_FOUND", "visibility": "user",
+                         "message": "No such node"})
+    body = assert_error(post_ap(client, make_ap()), 404, "FILE_OBJECT_NOT_FOUND", "user")
+    assert body["causes"][0]["code"] == "NOT_FOUND" and body["causes"][0]["statusCode"] == 404
+
+
+def test_auth_errors_have_codes(client):
+    response = client.post("/documents/convert", json={"fileObjectIds": [FILE_A]})
+    assert_error(response, 401, "AUTH_TOKEN_MISSING", "system")
+    assert response.headers["www-authenticate"] == "Bearer"
+    response = client.post("/documents/convert", json={"fileObjectIds": [FILE_A]},
+                           headers=auth(make_token(roles=("offline_access",))))
+    body = assert_error(response, 403, "AUTH_ROLE_REQUIRED", "user")
+    assert "dg_user" in body["context"]["roles"]
+
+
+def test_limits_are_in_the_context(client, monkeypatch):
+    monkeypatch.setenv("DOCUMENT_MAX_FILES", "1")
+    body = assert_error(post_ap(client, make_ap(files=(FILE_A, FILE_B))), 422, "TOO_MANY_FILES", "user")
+    assert body["context"] == {"requested": 2, "max": 1}
+
+
+def test_validation_errors_list_the_fields(client):
+    response = client.post("/documents/convert", headers=auth(), json={"mode": "turbo"})
+    body = response.json()
+    assert response.status_code == 422
+    assert (body["source"], body["code"], body["visibility"]) == (
+        "dg-dataset-profiler", "VALIDATION_ERROR", "user")
+    fields = {e["field"] for e in body["context"]["errors"]}
+    assert fields == {"fileObjectIds", "mode"}
+    assert isinstance(body["detail"], list)      # FastAPI's own list, kept for older callers
+
+
+def test_a_generated_correlation_id_is_sent_to_moma(client, moma):
+    response = post_ap(client, make_ap())
+    (_, headers), = moma.calls
+    assert headers["x-tracking-correlation"] == response.headers["x-tracking-correlation"]

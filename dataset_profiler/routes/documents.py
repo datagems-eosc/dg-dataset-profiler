@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 import ray
-from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Body, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -30,14 +30,13 @@ from dataset_profiler.document_processing.ap_payload import (
     write_result,
 )
 from dataset_profiler.document_processing.file_objects import (
-    CORRELATION_HEADER,
-    FileObjectError,
     ResolvedFile,
     check_dataset_id,
     resolve_file_object,
 )
 from dataset_profiler.document_processing.markdown_cache import cache_key, get_cached
 from dataset_profiler.document_processing.service import ConversionMode, ConvertResult
+from dataset_profiler.errors import ServiceError, correlation_id
 from dataset_profiler.job_manager import ray_client
 from dataset_profiler.job_manager.document_job import CONVERSION_FAILED, convert_document_task
 from dataset_profiler.routes.document_auth import bearer_token, require_document_access
@@ -67,10 +66,6 @@ class FileOutcome:
     error: Optional[str] = None
 
 
-def _http_error(e: FileObjectError) -> HTTPException:
-    return HTTPException(status_code=e.status_code, detail=e.detail)
-
-
 async def _resolve(file_object_ids: List[str], token: Optional[str], dataset_id: Optional[str],
                    correlation_id: Optional[str]) -> List[ResolvedFile]:
     """Every FileObject's PDF, looked up in parallel; the first failing id, in request order, wins."""
@@ -80,8 +75,6 @@ async def _resolve(file_object_ids: List[str], token: Optional[str], dataset_id:
         return_exceptions=True,
     )
     for item in found:
-        if isinstance(item, FileObjectError):
-            raise _http_error(item)
         if isinstance(item, BaseException):
             raise item
     return list(found)
@@ -102,11 +95,8 @@ def _collect(refs: list) -> List[dict]:
 async def convert_file_objects(file_object_ids: List[str], mode: ConversionMode,
                                dataset_id: Optional[str], token: Optional[str],
                                correlation_id: Optional[str], deadline: float) -> List[FileOutcome]:
-    """Convert the FileObjects' PDFs, from the cache when possible. Raises HTTPException."""
-    try:
-        dataset_id = check_dataset_id(dataset_id)
-    except FileObjectError as e:
-        raise _http_error(e)
+    """Convert the FileObjects' PDFs, from the cache when possible. Raises ServiceError."""
+    dataset_id = check_dataset_id(dataset_id)
     files = await _resolve(file_object_ids, token, dataset_id, correlation_id)
 
     keys = [cache_key(f.sha256, mode) for f in files]
@@ -120,8 +110,8 @@ async def convert_file_objects(file_object_ids: List[str], mode: ConversionMode,
     if pending:
         if not await asyncio.to_thread(ray_client.ensure_connection):
             logger.error("Ray cluster unavailable, cannot convert documents")
-            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
-                                "Ray cluster is currently unavailable. Please retry shortly.")
+            raise ServiceError("RAY_UNAVAILABLE",
+                               "Ray cluster is currently unavailable. Please retry shortly.")
         refs = await asyncio.to_thread(lambda: [
             convert_document_task.remote(f.path, mode.value, k, f.file_object_id)
             for k, f in pending.items()
@@ -133,10 +123,11 @@ async def convert_file_objects(file_object_ids: List[str], mode: ConversionMode,
             # The tasks go on and fill the cache: a retry is served from it.
             logger.warning("Document conversion exceeded the request timeout",
                            unfinished=len(not_ready), timeout_seconds=request_timeout_seconds())
-            raise HTTPException(
-                status.HTTP_504_GATEWAY_TIMEOUT,
+            raise ServiceError(
+                "CONVERSION_TIMEOUT",
                 f"The conversion takes longer than {request_timeout_seconds():.0f} s. It goes on: "
-                f"retry later and finished files are served from the cache.")
+                f"retry later and finished files are served from the cache.",
+                context={"timeoutSeconds": request_timeout_seconds()})
         for key, answer in zip(pending, await asyncio.to_thread(_collect, refs)):
             if answer.get("result") is not None:
                 results[key] = ConvertResult.model_validate(answer["result"])
@@ -150,8 +141,9 @@ async def convert_file_objects(file_object_ids: List[str], mode: ConversionMode,
 
 def _check_file_count(count: int) -> None:
     if count > max_files():
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
-                            f"{count} files requested; at most {max_files()} per request")
+        raise ServiceError("TOO_MANY_FILES",
+                           f"{count} files requested; at most {max_files()} per request",
+                           context={"requested": count, "max": max_files()})
 
 
 def _log_outcomes(endpoint: str, mode: ConversionMode, outcomes: List[FileOutcome],
@@ -202,6 +194,10 @@ ERRORS = """
 * **504**: DOCUMENT_REQUEST_TIMEOUT_SECONDS (240) exceeded. The conversion goes
   on and fills the cache, so a retry is answered from it
 
+Errors are DataGEMS error objects (`source`, `code`, `visibility`, `message`,
+`context`, `correlationId`, `causes`); MoMa's own error is in `causes`. The
+codes are listed under Status & Error Codes in the documentation.
+
 The first failing FileObject, in request order, gives the error. A conversion
 that fails on the vision model's side (every page failed) does not fail the
 request: it is reported on that file only.
@@ -241,12 +237,12 @@ async def convert4ap(
     try:
         ap = parse_convert_ap(payload)
     except APError as e:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e))
+        raise ServiceError("INVALID_AP", str(e))
     _check_file_count(len(ap.file_object_ids))
 
     outcomes = await convert_file_objects(
         ap.file_object_ids, ap.mode, ap.dataset_id, token,
-        request.headers.get(CORRELATION_HEADER), started + request_timeout_seconds())
+        correlation_id(request), started + request_timeout_seconds())
     for outcome in outcomes:
         node = ap.outputs[outcome.file_object_id]
         if outcome.result is not None:
@@ -326,7 +322,7 @@ async def convert(
     _check_file_count(len(file_object_ids))
     outcomes = await convert_file_objects(
         file_object_ids, body.mode, body.datasetId, token,
-        request.headers.get(CORRELATION_HEADER), started + request_timeout_seconds())
+        correlation_id(request), started + request_timeout_seconds())
     _log_outcomes("convert", body.mode, outcomes, claims, started)
     return ConvertResponse(files=[
         ConvertedFile(

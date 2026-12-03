@@ -3,6 +3,8 @@ import os
 from typing import Optional
 from dotenv import load_dotenv
 
+from dataset_profiler.storage import storage_url
+
 load_dotenv()
 
 DATASET_ROOT_PATH = os.environ.get("DATA_ROOT_PATH", "")
@@ -53,7 +55,7 @@ class DatasetTopLevel:
             "@id": self.id,
             "name": self.name,
             "description": self.description,
-            "archivedAt": DATASET_ROOT_PATH + self.id,
+            "archivedAt": storage_url(DATASET_ROOT_PATH + self.id),
             "conformsTo": self.conforms_to,
             "citeAs": self.cite_as,
             "license": self.license,
