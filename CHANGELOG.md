@@ -1,6 +1,19 @@
 # Changelog
 
-## Unreleased
+## v1.0.4 (03/12/2026)
+
+A patch release for the QA issues #47, #48 and #49. Nothing in it breaks an existing caller:
+
+- Error responses carry the common DataGEMS error object, and they keep `detail`. Statuses are unchanged (#48).
+- A file's `contentUrl` and the Dataset's `archivedAt` are `s3://` URLs instead of the profiler's mounted path (#49).
+- Every `/profiler` request is also checked, and only logged, against the stricter authentication that #47 will enforce.
+
+**Upgrading.** No setting is required. `S3_MOUNT` (default `/s3`) and `PROFILER_AUTH_SHADOW` (default on) are optional. After deploying, run backfill `F` in each environment to rewrite the `contentUrl` and `archivedAt` values already in MoMa: dry run first, then `--write`.
+
+```bash
+python scripts/backfill_profiles.py run --env dev --all --only F
+python scripts/backfill_profiles.py run --env dev --all --only F --write --confirm-all
+```
 
 ### Added: shadow check of the stricter `/profiler` authentication
 
@@ -26,6 +39,10 @@ A FileObject's or FileSet's `contentUrl`, and the Dataset's `archivedAt`, now gi
 `S3_MOUNT` (default `/s3`) says where the bucket is mounted; a file outside it keeps its path, as in local runs. It replaces `DOCUMENT_S3_MOUNT`, which is still read.
 
 Backfill `F` rewrites the mounted paths already stored in MoMa, one `PATCH /nodes/{id}` per node. The ledger keeps the old value, so a rollback restores it. DMM (v0.4.5+), the Gateway's file download and `/documents/convert4ap` read both forms, so nothing waits on the backfill; DMM can accept only `s3://` again once it has run.
+
+## v1.0.3 (01/12/2026)
+
+This section also covers v1.0.2 (01/12/2026). That release renamed `encodingFormats` to `encodingFormat` and fixed the MIME types' language. v1.0.3 added `size`.
 
 ### Changed: the dataset's size and formats use schema.org terms
 
