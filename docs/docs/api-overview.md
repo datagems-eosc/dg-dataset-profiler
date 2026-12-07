@@ -162,6 +162,66 @@ file is written once the heavy profile completes.
 
 If the profile is not ready yet, `cdd_profile_path` is `null`.
 
+### Update the Metadata of the CDD Profile
+
+```
+POST /profiler/update_metadata/{dataset_id}
+```
+
+Rewrites the top-level metadata in the CDD profile of an onboarded dataset after
+its metadata was edited
+([dg-feature-tracking#3](https://github.com/datagems-eosc/dg-feature-tracking/issues/3)).
+The `DATASET_METADATA_UPDATE` workflow calls it after MoMa holds the new values,
+then passes the returned path to Cross-Dataset Discovery's `/update-metadata/`.
+Only the profile's `name`, `headline`, `description`, `keywords` and
+`field_of_science` change. Its files are kept as they are, and the dataset is not
+profiled again.
+
+The call is synchronous: there is no job to poll. It is also idempotent: the same
+request twice gives the same file. The file is written through a temporary file
+that then replaces it, so a reader never sees half of it.
+
+#### Request Body
+
+The names are those of `profile_specification` in `POST /profiler/trigger_profile`.
+Every field is optional, and only the fields sent (and not `null`) are rewritten.
+Any other field (`license`, `doi`, `country`, ...) is accepted and ignored, so the
+caller may send the whole top-level record or only what changed.
+
+| Field | Type | Written to | Rule |
+|---|---|---|---|
+| `name` | string | `name` | Not empty |
+| `headline` | string | `headline` | Not empty |
+| `description` | string | `description` | Not empty |
+| `keywords` | list of strings | `keywords` | `[]` removes them all |
+| `fields_of_science` | list of strings | `field_of_science` | |
+
+```json
+{
+  "description": "Student answers to MathE questions, February 2019 to December 2023.",
+  "keywords": ["math", "student", "higher education", "assessment"]
+}
+```
+
+#### Response
+
+```json
+{
+  "cdd_profile_path": "/s3/cdd_profile/<dataset_id>.json"
+}
+```
+
+When no field of the table was sent, nothing is written and the path is returned.
+
+| Status | Code | When |
+|---|---|---|
+| `404` | `CDD_PROFILE_NOT_FOUND` | The dataset has no CDD profile |
+| `422` | `INVALID_DATASET_ID` | The dataset id is not a UUID |
+| `422` | `VALIDATION_ERROR` | A field has the wrong type, or `name`, `headline` or `description` is empty |
+| `500` | `CDD_PROFILE_UNREADABLE` | The profile file is not a JSON object |
+
+The authentication errors are those of every `/profiler` endpoint.
+
 ### Clean Up Job Resources
 
 ```
@@ -269,7 +329,7 @@ The service generates three types of profiles:
 
 1. **Light Profile**: Basic metadata about the dataset and its distributions (files)
 2. **Heavy Profile**: Detailed information about the dataset structure, including record sets and field information
-3. **CDD Profile**: Profile used by the Cross-Dataset Discovery service. The heavy profiling step writes the CDD profile to a JSON file and the `cdd_profile` field of the profile response contains the path to that file (`{"path": "..."}`). The path can also be looked up by dataset ID via `GET /profiler/cdd_profile_path/{dataset_id}`.
+3. **CDD Profile**: Profile used by the Cross-Dataset Discovery service. The heavy profiling step writes the CDD profile to a JSON file and the `cdd_profile` field of the profile response contains the path to that file (`{"path": "..."}`). The path can also be looked up by dataset ID via `GET /profiler/cdd_profile_path/{dataset_id}`. After a metadata edit, `POST /profiler/update_metadata/{dataset_id}` rewrites its top-level metadata.
 
 !!! note "CDD Profile availability"
 

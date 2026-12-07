@@ -1,4 +1,3 @@
-import json
 import os
 import uuid
 
@@ -8,6 +7,7 @@ from structlog.contextvars import bind_contextvars, clear_contextvars
 from dataset_profiler.schemas.specification import ProfileSpecificationEndpoint
 from dataset_profiler.job_manager.job_storing import store_job_status, JobStatus, store_job_response, \
     ProfilesResponse, store_cdd_profile_path
+from dataset_profiler.job_manager.cdd_profile import default_cdd_profile_path, write_cdd_profile
 from dataset_profiler.profile_models import DatasetProfile
 from dataset_profiler.profile_components.record_set.document_description import document_llm_time_budget
 from dataset_profiler.configs.config_logging import logger
@@ -81,11 +81,11 @@ def profile_job(job_id: str, specification: dict, only_light_profile: bool = Fal
             profile.record_sets = profile.extract_record_sets()
         heavy_profile = profile.to_dict()
         cdd_profile = profile.to_dict_cdd()
-        cdd_profile_path = os.getenv('CDD_PROFILE_PATH', '') + specification["id"] + ".json"
+        cdd_profile_path = default_cdd_profile_path(specification["id"])
 
         logger.info("Writing CDD profile to disk", cdd_profile_path=cdd_profile_path)
-        with open(cdd_profile_path, "w") as f:
-            json.dump(cdd_profile, f)
+        # Through a temporary file: CDD may be reading the previous profile.
+        write_cdd_profile(cdd_profile_path, cdd_profile)
 
         store_cdd_profile_path(specification["id"], cdd_profile_path)
 

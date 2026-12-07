@@ -6,8 +6,10 @@ operator, then in-dataset-discovery's keyword matching). ``POST
 /documents/convert`` does the same without an AP, for testing.
 
 One request, one response: nothing to poll. Each FileObject is looked up in
-MoMa with the caller's token (``file_objects``), converted in its own Ray task,
-and kept in a cache (``markdown_cache``). The handler never blocks its event
+MoMa with the caller's token (``file_objects``), the caller's grant on the
+file's dataset is checked (``dataset_grants``: ``dg_ds-search`` for convert4ap,
+``dg_ds-download`` for convert), and each file is converted in its own Ray
+task and kept in a cache (``markdown_cache``). The handler never blocks its event
 loop: MoMa, Redis and Ray calls run in threads.
 """
 
@@ -29,10 +31,16 @@ from dataset_profiler.document_processing.ap_payload import (
     write_error,
     write_result,
 )
+from dataset_profiler.document_processing.dataset_grants import (
+    convert4ap_grant,
+    convert_grant,
+    require_dataset_grant,
+)
 from dataset_profiler.document_processing.file_objects import (
     ResolvedFile,
     check_dataset_id,
-    resolve_file_object,
+    locate_file_object,
+    read_located,
 )
 from dataset_profiler.document_processing.markdown_cache import cache_key, get_cached
 from dataset_profiler.document_processing.service import ConversionMode, ConvertResult
@@ -66,18 +74,25 @@ class FileOutcome:
     error: Optional[str] = None
 
 
-async def _resolve(file_object_ids: List[str], token: Optional[str], dataset_id: Optional[str],
-                   correlation_id: Optional[str]) -> List[ResolvedFile]:
-    """Every FileObject's PDF, looked up in parallel; the first failing id, in request order, wins."""
-    found = await asyncio.gather(
-        *(asyncio.to_thread(resolve_file_object, i, token, dataset_id, correlation_id)
-          for i in file_object_ids),
-        return_exceptions=True,
-    )
+async def _all(calls) -> list:
+    """Run blocking calls in threads, in parallel; the first failure, in call order, is raised."""
+    found = await asyncio.gather(*(asyncio.to_thread(*call) for call in calls),
+                                 return_exceptions=True)
     for item in found:
         if isinstance(item, BaseException):
             raise item
     return list(found)
+
+
+async def _resolve(file_object_ids: List[str], token: Optional[str], dataset_id: Optional[str],
+                   correlation_id: Optional[str], claims: Optional[Dict[str, Any]],
+                   grant: str) -> List[ResolvedFile]:
+    """Every FileObject's PDF: looked up in MoMa, the caller's grant checked, then opened."""
+    located = await _all([(locate_file_object, i, token, dataset_id, correlation_id)
+                          for i in file_object_ids])
+    await asyncio.to_thread(require_dataset_grant, claims, token,
+                            [f.dataset_id for f in located], grant, correlation_id)
+    return await _all([(read_located, f) for f in located])
 
 
 def _collect(refs: list) -> List[dict]:
@@ -94,10 +109,11 @@ def _collect(refs: list) -> List[dict]:
 
 async def convert_file_objects(file_object_ids: List[str], mode: ConversionMode,
                                dataset_id: Optional[str], token: Optional[str],
-                               correlation_id: Optional[str], deadline: float) -> List[FileOutcome]:
+                               correlation_id: Optional[str], deadline: float,
+                               claims: Optional[Dict[str, Any]], grant: str) -> List[FileOutcome]:
     """Convert the FileObjects' PDFs, from the cache when possible. Raises ServiceError."""
     dataset_id = check_dataset_id(dataset_id)
-    files = await _resolve(file_object_ids, token, dataset_id, correlation_id)
+    files = await _resolve(file_object_ids, token, dataset_id, correlation_id, claims, grant)
 
     keys = [cache_key(f.sha256, mode) for f in files]
     distinct = list(dict.fromkeys(keys))
@@ -185,11 +201,12 @@ ERRORS = """
 ## Errors
 * **400**: a FileObject is not a PDF, cannot be opened, has more than
   DOCUMENT_MAX_PAGES pages, or lies outside the dataset storage or the named dataset
-* **401** / **403**: missing or invalid token, missing role, or MoMa refused access
+* **401** / **403**: missing or invalid token, missing role, missing grant on
+  a file's dataset (DATASET_GRANT_REQUIRED), or MoMa refused access
 * **404**: a FileObject is unknown or not visible to the caller, or its file is
   missing on storage
 * **422**: malformed request or AP, or more than DOCUMENT_MAX_FILES files
-* **424**: MoMa unreachable or failing
+* **424**: MoMa or the Gateway (grant check) unreachable or failing
 * **503**: Ray, the identity provider or the dataset storage unavailable
 * **504**: DOCUMENT_REQUEST_TIMEOUT_SECONDS (240) exceeded. The conversion goes
   on and fills the cache, so a retry is answered from it
@@ -218,6 +235,10 @@ the operator's `output` with properties `name` "markdown" and
   the file;
 * or `error`, when that file's conversion failed.
 
+The caller needs `dg_ds-search` on the dataset of every file (keyword
+matching searches the content; the user does not get the document), unless
+it holds `dg_admin`, `dg_system` or `dg_dataset-curator`.
+
 Every other node, edge and property is returned unchanged. When the AP has
 an `sc:Dataset` node (the one distributing the files, or its only one), the
 files must belong to that dataset.
@@ -242,7 +263,7 @@ async def convert4ap(
 
     outcomes = await convert_file_objects(
         ap.file_object_ids, ap.mode, ap.dataset_id, token,
-        correlation_id(request), started + request_timeout_seconds())
+        correlation_id(request), started + request_timeout_seconds(), claims, convert4ap_grant())
     for outcome in outcomes:
         node = ap.outputs[outcome.file_object_id]
         if outcome.result is not None:
@@ -305,7 +326,9 @@ class ConvertResponse(BaseModel):
 CONVERT_DESCRIPTION = """
 Convert PDF FileObjects to Markdown without an Analytical Pattern.
 
-Same lookup, conversion, cache and errors as /documents/convert4ap.
+Same lookup, conversion, cache and errors as /documents/convert4ap, but the
+Markdown goes back to the caller, so the caller needs `dg_ds-download` on the
+dataset of every file (or `dg_admin`, `dg_system`, `dg_dataset-curator`).
 """ + ERRORS
 
 
@@ -322,7 +345,7 @@ async def convert(
     _check_file_count(len(file_object_ids))
     outcomes = await convert_file_objects(
         file_object_ids, body.mode, body.datasetId, token,
-        correlation_id(request), started + request_timeout_seconds())
+        correlation_id(request), started + request_timeout_seconds(), claims, convert_grant())
     _log_outcomes("convert", body.mode, outcomes, claims, started)
     return ConvertResponse(files=[
         ConvertedFile(

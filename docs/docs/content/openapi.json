@@ -207,17 +207,84 @@
         "title": "DatabaseConnection",
         "type": "object"
       },
-      "HTTPValidationError": {
+      "ErrorResponse": {
+        "description": "The common DataGEMS error object, on every 4XX and 5XX response.",
         "properties": {
-          "detail": {
+          "causes": {
             "items": {
-              "$ref": "#/components/schemas/ValidationError"
+              "additionalProperties": true,
+              "type": "object"
             },
-            "title": "Detail",
+            "title": "Causes",
             "type": "array"
+          },
+          "code": {
+            "examples": [
+              "FILE_OBJECT_NOT_FOUND"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "context": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context"
+          },
+          "correlationId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correlationid"
+          },
+          "detail": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Kept from before the common format",
+            "title": "Detail"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "source": {
+            "examples": [
+              "dg-dataset-profiler"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "visibility": {
+            "description": "`user` or `system`",
+            "examples": [
+              "user"
+            ],
+            "title": "Visibility",
+            "type": "string"
           }
         },
-        "title": "HTTPValidationError",
+        "required": [
+          "source",
+          "code",
+          "visibility",
+          "message"
+        ],
+        "title": "ErrorResponse",
         "type": "object"
       },
       "IngestionTriggerResponse": {
@@ -487,37 +554,75 @@
         "title": "RunnerStatus",
         "type": "string"
       },
-      "ValidationError": {
+      "UpdateMetadataRequest": {
+        "description": "New top-level metadata of an onboarded dataset, for its CDD profile file.\n\nThe names are those of `/profiler/trigger_profile`'s `profile_specification`.\nEvery field is optional: only the fields sent, and not `null`, are rewritten.\nAny other field (`license`, `doi`, `country`, ...) is accepted and ignored, so\nthe caller may send the whole top-level record or only what changed.\n\n## Attributes\n* **name** (Optional[str]): Name of the dataset, not empty\n* **headline** (Optional[str]): Short headline, not empty\n* **description** (Optional[str]): Description, not empty\n* **keywords** (Optional[List[str]]): Keywords; `[]` removes them all\n* **fields_of_science** (Optional[List[str]]): Fields of science; written as `field_of_science`\n\n## Example\n```json\n{\n  \"description\": \"Student answers to MathE questions, February 2019 to December 2023.\",\n  \"keywords\": [\"math\", \"student\", \"higher education\", \"assessment\"]\n}\n```",
         "properties": {
-          "loc": {
-            "items": {
-              "anyOf": [
-                {
+          "description": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "fields_of_science": {
+            "anyOf": [
+              {
+                "items": {
                   "type": "string"
                 },
-                {
-                  "type": "integer"
-                }
-              ]
-            },
-            "title": "Location",
-            "type": "array"
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fields Of Science"
           },
-          "msg": {
-            "title": "Message",
-            "type": "string"
+          "headline": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headline"
           },
-          "type": {
-            "title": "Error Type",
-            "type": "string"
+          "keywords": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keywords"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
           }
         },
-        "required": [
-          "loc",
-          "msg",
-          "type"
-        ],
-        "title": "ValidationError",
+        "title": "UpdateMetadataRequest",
         "type": "object"
       }
     },
@@ -553,7 +658,7 @@
     },
     "/documents/convert": {
       "post": {
-        "description": "Convert PDF FileObjects to Markdown without an Analytical Pattern.\n\nSame lookup, conversion, cache and errors as /documents/convert4ap.\n\n## Errors\n* **400**: a FileObject is not a PDF, cannot be opened, has more than\n  DOCUMENT_MAX_PAGES pages, or lies outside the dataset storage or the named dataset\n* **401** / **403**: missing or invalid token, missing role, or MoMa refused access\n* **404**: a FileObject is unknown or not visible to the caller, or its file is\n  missing on storage\n* **422**: malformed request or AP, or more than DOCUMENT_MAX_FILES files\n* **424**: MoMa unreachable or failing\n* **503**: Ray, the identity provider or the dataset storage unavailable\n* **504**: DOCUMENT_REQUEST_TIMEOUT_SECONDS (240) exceeded. The conversion goes\n  on and fills the cache, so a retry is answered from it\n\nThe first failing FileObject, in request order, gives the error. A conversion\nthat fails on the vision model's side (every page failed) does not fail the\nrequest: it is reported on that file only.",
+        "description": "Convert PDF FileObjects to Markdown without an Analytical Pattern.\n\nSame lookup, conversion, cache and errors as /documents/convert4ap.\n\n## Errors\n* **400**: a FileObject is not a PDF, cannot be opened, has more than\n  DOCUMENT_MAX_PAGES pages, or lies outside the dataset storage or the named dataset\n* **401** / **403**: missing or invalid token, missing role, or MoMa refused access\n* **404**: a FileObject is unknown or not visible to the caller, or its file is\n  missing on storage\n* **422**: malformed request or AP, or more than DOCUMENT_MAX_FILES files\n* **424**: MoMa unreachable or failing\n* **503**: Ray, the identity provider or the dataset storage unavailable\n* **504**: DOCUMENT_REQUEST_TIMEOUT_SECONDS (240) exceeded. The conversion goes\n  on and fills the cache, so a retry is answered from it\n\nErrors are DataGEMS error objects (`source`, `code`, `visibility`, `message`,\n`context`, `correlationId`, `causes`); MoMa's own error is in `causes`. The\ncodes are listed under Status & Error Codes in the documentation.\n\nThe first failing FileObject, in request order, gives the error. A conversion\nthat fails on the vision model's side (every page failed) does not fail the\nrequest: it is reported on that file only.",
         "operationId": "convert_documents_convert_post",
         "requestBody": {
           "content": {
@@ -576,15 +681,25 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Client error, in the common error format"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error, in the common error format"
           }
         },
         "security": [
@@ -600,7 +715,7 @@
     },
     "/documents/convert4ap": {
       "post": {
-        "description": "The document conversion operator of an Analytical Pattern.\n\nReads the `Document_Convert_Operator` node, its `mode` (\"quality\", the\ndefault, or \"fast\") and the `cr:FileObject` nodes it takes as `input` (only\ntheir ids are used). Fills the Markdown `ResultType` node of each file,\nthe operator's `output` with properties `name` \"markdown\" and\n`fileObjectId`:\n\n* `value`: the Markdown; `pages`; `model`; `fallbackPages` (pages that kept\n  the PDF's text layer after the vision model failed on them); `sha256` of\n  the file;\n* or `error`, when that file's conversion failed.\n\nEvery other node, edge and property is returned unchanged. When the AP has\nan `sc:Dataset` node (the one distributing the files, or its only one), the\nfiles must belong to that dataset.\n\n## Errors\n* **400**: a FileObject is not a PDF, cannot be opened, has more than\n  DOCUMENT_MAX_PAGES pages, or lies outside the dataset storage or the named dataset\n* **401** / **403**: missing or invalid token, missing role, or MoMa refused access\n* **404**: a FileObject is unknown or not visible to the caller, or its file is\n  missing on storage\n* **422**: malformed request or AP, or more than DOCUMENT_MAX_FILES files\n* **424**: MoMa unreachable or failing\n* **503**: Ray, the identity provider or the dataset storage unavailable\n* **504**: DOCUMENT_REQUEST_TIMEOUT_SECONDS (240) exceeded. The conversion goes\n  on and fills the cache, so a retry is answered from it\n\nThe first failing FileObject, in request order, gives the error. A conversion\nthat fails on the vision model's side (every page failed) does not fail the\nrequest: it is reported on that file only.",
+        "description": "The document conversion operator of an Analytical Pattern.\n\nReads the `Document_Convert_Operator` node, its `mode` (\"quality\", the\ndefault, or \"fast\") and the `cr:FileObject` nodes it takes as `input` (only\ntheir ids are used). Fills the Markdown `ResultType` node of each file,\nthe operator's `output` with properties `name` \"markdown\" and\n`fileObjectId`:\n\n* `value`: the Markdown; `pages`; `model`; `fallbackPages` (pages that kept\n  the PDF's text layer after the vision model failed on them); `sha256` of\n  the file;\n* or `error`, when that file's conversion failed.\n\nEvery other node, edge and property is returned unchanged. When the AP has\nan `sc:Dataset` node (the one distributing the files, or its only one), the\nfiles must belong to that dataset.\n\n## Errors\n* **400**: a FileObject is not a PDF, cannot be opened, has more than\n  DOCUMENT_MAX_PAGES pages, or lies outside the dataset storage or the named dataset\n* **401** / **403**: missing or invalid token, missing role, or MoMa refused access\n* **404**: a FileObject is unknown or not visible to the caller, or its file is\n  missing on storage\n* **422**: malformed request or AP, or more than DOCUMENT_MAX_FILES files\n* **424**: MoMa unreachable or failing\n* **503**: Ray, the identity provider or the dataset storage unavailable\n* **504**: DOCUMENT_REQUEST_TIMEOUT_SECONDS (240) exceeded. The conversion goes\n  on and fills the cache, so a retry is answered from it\n\nErrors are DataGEMS error objects (`source`, `code`, `visibility`, `message`,\n`context`, `correlationId`, `causes`); MoMa's own error is in `causes`. The\ncodes are listed under Status & Error Codes in the documentation.\n\nThe first failing FileObject, in request order, gives the error. A conversion\nthat fails on the vision model's side (every page failed) does not fail the\nrequest: it is reported on that file only.",
         "operationId": "convert4ap_documents_convert4ap_post",
         "requestBody": {
           "content": {
@@ -781,15 +896,25 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Client error, in the common error format"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error, in the common error format"
           }
         },
         "security": [
@@ -805,7 +930,7 @@
     },
     "/monitoring/health-check": {
       "get": {
-        "description": "Report the health status of the Dataset Profiler service and its dependencies.\n\nThis endpoint verifies the connectivity and operational status of critical service dependencies:\n\n* **Redis**: Used for job status tracking and caching\n* **Ray**: Used for distributed computing tasks\n\nIt is purely diagnostic: it ALWAYS returns HTTP 200 from a live pod and never\ncalls ``ray.init()``. A dependency being down is surfaced inside the response\nbody (``status: degraded``) rather than as a 503, so this endpoint can be hit\nby callers (or a probe) without a Ray/Redis outage tearing the pod out of the\nService. Use ``/monitoring/ready`` or ``GET /`` for readiness.\n\n## Returns\nA status report containing health information for each dependency plus an\noverall status:\n* status: \"healthy\" if all dependencies are healthy, otherwise \"degraded\"\n* redis: Status and connection details\n* ray: Status and cluster information\n\n## Example\n```json\n{\n    \"status\": \"degraded\",\n    \"redis\": {\n        \"status\": \"healthy\",\n        \"message\": \"Connected to Redis server successfully.\"\n    },\n    \"ray\": {\n        \"status\": \"degraded\",\n        \"message\": \"Ray not connected: ...\"\n    }\n}\n```",
+        "description": "Report the health status of the Dataset Profiler service and its dependencies.\n\nThis endpoint verifies the connectivity and operational status of critical service dependencies:\n\n* **Redis**: Used for job status tracking and caching\n* **Ray**: Used for distributed computing tasks\n\nIt is purely diagnostic: it ALWAYS returns HTTP 200 from a live pod and never\ncalls ``ray.init()``. A dependency being down is surfaced inside the response\nbody (``status: degraded``) rather than as a 503, so this endpoint can be hit\nby callers (or a probe) without a Ray/Redis outage tearing the pod out of the\nService. Use ``/monitoring/ready`` or ``GET /`` for readiness.\n\n## Returns\nA status report containing health information for each dependency plus an\noverall status:\n* status: \"healthy\" if all dependencies are healthy, otherwise \"degraded\"\n* version: the running release (the image tag, e.g. \"v1.0.0\"; \"dev\" when run locally)\n* redis: Status and connection details\n* ray: Status and cluster information\n\n## Example\n```json\n{\n    \"status\": \"degraded\",\n    \"version\": \"v1.0.0\",\n    \"redis\": {\n        \"status\": \"healthy\",\n        \"message\": \"Connected to Redis server successfully.\"\n    },\n    \"ray\": {\n        \"status\": \"degraded\",\n        \"message\": \"Ray not connected: ...\"\n    }\n}\n```",
         "operationId": "check_health_monitoring_health_check_get",
         "responses": {
           "200": {
@@ -877,15 +1002,25 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Client error, in the common error format"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error, in the common error format"
           }
         },
         "security": [
@@ -926,15 +1061,25 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Client error, in the common error format"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error, in the common error format"
           }
         },
         "security": [
@@ -974,15 +1119,25 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Client error, in the common error format"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error, in the common error format"
           }
         },
         "security": [
@@ -998,7 +1153,7 @@
     },
     "/profiler/profile/{profile_job_id}": {
       "get": {
-        "description": "Retrieve the generated profile for a completed profiling job.\n\nThis endpoint returns the profile data generated for a dataset, including both light and heavy profiles\nif available. The profile contains metadata about the dataset structure, content, and characteristics.\n\n## Parameters\n* **profile_job_id** (str): The unique identifier of the profiling job\n\n## Returns\n* **ProfilesResponse**: The generated profiles, containing:\n  * moma_profile_light: Basic metadata about the dataset and its distributions\n  * moma_profile_heavy: Detailed information about record sets and fields\n  * cdd_profile: Profile used by the Cross-Dataset Discovery service\n\n## Raises\n* **HTTPException**: 404 Not Found if no profile exists for the given job ID or if profiling is still in progress\n\n## Example\n```json\n{\n  \"moma_profile_light\": {\n    \"@context\": {...},\n    \"@type\": \"sc:Dataset\",\n    \"name\": \"Mathematics Learning Assessment\",\n    \"description\": \"...\",\n    \"distribution\": [...]\n  },\n  \"moma_profile_heavy\": {\n    \"@context\": {...},\n    \"@type\": \"sc:Dataset\",\n    \"recordSet\": [...]\n  },\n  \"cdd_profile\": {}\n}\n```",
+        "description": "Retrieve the generated profile for a completed profiling job.\n\nThis endpoint returns the profile data generated for a dataset, including both light and heavy profiles\nif available. The profile contains metadata about the dataset structure, content, and characteristics.\n\n## Parameters\n* **profile_job_id** (str): The unique identifier of the profiling job\n\n## Returns\n* **ProfilesResponse**: The generated profiles, containing:\n  * moma_profile_light: Basic metadata about the dataset and its distributions\n  * moma_profile_heavy: Detailed information about record sets and fields\n  * cdd_profile: Profile used by the Cross-Dataset Discovery service\n\n## Raises\n* **ServiceError** (`PROFILE_NOT_FOUND`): 404 Not Found if no profile exists for the given job ID or if profiling is still in progress\n\n## Example\n```json\n{\n  \"moma_profile_light\": {\n    \"@context\": {...},\n    \"@type\": \"sc:Dataset\",\n    \"name\": \"Mathematics Learning Assessment\",\n    \"description\": \"...\",\n    \"distribution\": [...]\n  },\n  \"moma_profile_heavy\": {\n    \"@context\": {...},\n    \"@type\": \"sc:Dataset\",\n    \"recordSet\": [...]\n  },\n  \"cdd_profile\": {}\n}\n```",
         "operationId": "get_profile_profiler_profile__profile_job_id__get",
         "parameters": [
           {
@@ -1022,15 +1177,25 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Client error, in the common error format"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error, in the common error format"
           }
         },
         "security": [
@@ -1070,15 +1235,25 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Client error, in the common error format"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error, in the common error format"
           }
         },
         "security": [
@@ -1117,15 +1292,25 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Client error, in the common error format"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error, in the common error format"
           }
         },
         "security": [
@@ -1134,6 +1319,74 @@
           }
         ],
         "summary": "Trigger Dataset Profiling",
+        "tags": [
+          "Profiler"
+        ]
+      }
+    },
+    "/profiler/update_metadata/{dataset_id}": {
+      "post": {
+        "description": "Rewrite the top-level metadata in the CDD profile of an onboarded dataset.\n\nCalled after a metadata edit (dg-feature-tracking#3), once MoMa holds the new\nvalues. Only the profile's top-level keys change: `name`, `headline`,\n`description`, `keywords` and `field_of_science`. Its files are kept as they are,\nand the dataset is not profiled again. Pass the returned path to Cross-Dataset\nDiscovery's `/update-metadata/` so it re-indexes the dataset.\n\nThe call is synchronous and idempotent: the same request twice gives the same file.\n\n## Parameters\n* **dataset_id** (str): The dataset's UUID\n* **update_req** (UpdateMetadataRequest): The new values. Every field is optional;\n  only the fields sent, and not `null`, are rewritten. Other fields are ignored.\n\n## Returns\n* **CddProfilePathResponse**: The path of the rewritten CDD profile. Nothing is\n  written when no CDD field was sent.\n\n## Raises\n* **ServiceError** (`INVALID_DATASET_ID`): 422 if the dataset id is not a UUID\n* **ServiceError** (`CDD_PROFILE_NOT_FOUND`): 404 if the dataset has no CDD profile\n* **ServiceError** (`CDD_PROFILE_UNREADABLE`): 500 if the profile file is not a JSON object\n\n## Example\n```json\n{\n  \"cdd_profile_path\": \"/s3/cdd_profile/8930240b-a0e8-46e7-ace8-aab2b42fcc01.json\"\n}\n```",
+        "operationId": "update_metadata_profiler_update_metadata__dataset_id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateMetadataRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CddProfilePathResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Client error, in the common error format"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error, in the common error format"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Metadata",
         "tags": [
           "Profiler"
         ]

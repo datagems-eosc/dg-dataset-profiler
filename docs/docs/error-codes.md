@@ -45,7 +45,7 @@ The HTTP status stays the main signal: `400`/`422` invalid request, `401` missin
 | `VALIDATION_ERROR` | 422 | user | The request body, path or query is not valid. `context.errors` lists the fields (`field`, `message`). | Fix the listed fields and send the request again. |
 | `ROUTE_NOT_FOUND` | 404 | system | No endpoint has this path. | Check the path and the service's base URL. |
 | `METHOD_NOT_ALLOWED` | 405 | system | The endpoint exists but not for this HTTP method. | Use the method the API reference gives. |
-| `SERVICE_NOT_CONFIGURED` | 503 | system | A setting this request needs is missing on the deployment (MoMa URL, identity provider or dataset storage). | Report it with the correlationId: the deployment must be fixed. |
+| `SERVICE_NOT_CONFIGURED` | 503 | system | A setting this request needs is missing on the deployment (MoMa or Gateway URL, identity provider or dataset storage). | Report it with the correlationId: the deployment must be fixed. |
 | `INTERNAL_ERROR` | 500 | system | An unexpected error. Its details are in the logs. | Retry; if it persists, report it with the correlationId. |
 | `HTTP_ERROR` | any | system | Any other error status not covered by a code on this page (the response's own status applies). | Read the message. |
 
@@ -57,6 +57,9 @@ The HTTP status stays the main signal: `400`/`422` invalid request, `401` missin
 | `FORBIDDEN` | 403 | system | The token is not allowed to call these endpoints, or none was sent. | Call with a token of an allowed client. |
 | `RAY_UNAVAILABLE` | 503 | system | The Ray cluster that runs profiling and conversion is unavailable. The API reconnects on its own. | Retry shortly. |
 | `PROFILE_NOT_FOUND` | 404 | system | No profile for this job id: the job is unknown, still running or failed. | Check `/profiler/job_status/{id}` and retry once it is ready. |
+| `CDD_PROFILE_NOT_FOUND` | 404 | system | `update_metadata`: the dataset has no CDD profile. It was never profiled, or its profile file is gone. | Profile the dataset first; the CDD profile is written when the heavy profile completes. |
+| `CDD_PROFILE_UNREADABLE` | 500 | system | `update_metadata`: the dataset's CDD profile file is not a JSON object. The path is in the logs. | Report it with the correlationId; re-profiling the dataset writes the file again. |
+| `INVALID_DATASET_ID` | 422 | user | `update_metadata`: the dataset id is not a UUID. | Send the dataset's UUID. |
 
 ### Document conversion (`/documents`)
 
@@ -71,6 +74,7 @@ The HTTP status stays the main signal: `400`/`422` invalid request, `401` missin
 | `INVALID_DATASET_ID` | 422 | user | The dataset id is not a UUID. | Send the dataset's UUID. |
 | `FILE_OBJECT_NOT_FOUND` | 404 | user | The FileObject does not exist, or the caller may not see it. MoMa's error, if any, is in `causes`. | Check the id and the caller's access to the dataset. |
 | `FILE_OBJECT_ACCESS_DENIED` | 403 | user | MoMa refused the caller access to the FileObject. MoMa's error, if any, is in `causes`. | Ask for access to the dataset. |
+| `DATASET_GRANT_REQUIRED` | 403 | user | The caller lacks the context grant this endpoint needs on the dataset of a requested file: `dg_ds-download` for `/documents/convert`, `dg_ds-search` for `/documents/convert4ap`. `context` has `grant` and the `datasetIds` without it. Callers with `dg_admin`, `dg_system` or `dg_dataset-curator` are not checked. | Ask the dataset's owner for the grant. |
 | `NOT_A_FILE_OBJECT` | 400 | user | The id names a node that is not a `cr:FileObject`. | Send the id of a FileObject. |
 | `NOT_A_PDF` | 400 | user | The FileObject is not a PDF; only PDFs are converted. | Send PDF FileObjects only. |
 | `FILE_NOT_ON_STORAGE` | 400 | user | The FileObject's `contentUrl` is not a file on the dataset storage, or lies outside it. | Only files uploaded to a DataGEMS dataset can be converted. |
@@ -81,6 +85,8 @@ The HTTP status stays the main signal: `400`/`422` invalid request, `401` missin
 | `CONVERSION_TIMEOUT` | 504 | user | The conversion takes longer than the request timeout (`context.timeoutSeconds`). It goes on and fills the cache. | Retry later: finished files are then served from the cache. |
 | `MOMA_UNREACHABLE` | 424 | system | MoMa could not be reached to look the FileObjects up. | Retry shortly. |
 | `MOMA_ERROR` | 424 | system | MoMa answered with an error or an unreadable answer. `causes` holds MoMa's error. | See `causes`; retry if MoMa was unavailable. |
+| `GATEWAY_UNREACHABLE` | 424 | system | The Gateway could not be reached to check the caller's dataset grants. | Retry shortly. |
+| `GATEWAY_ERROR` | 424 | system | The Gateway answered the grant check with an error or an unreadable answer. `causes` holds the Gateway's error. | See `causes`; retry if the Gateway was unavailable. |
 | `RAY_UNAVAILABLE` | 503 | system | As for `/profiler`. | Retry shortly. |
 
 A file whose conversion fails on the vision model's side does not fail the request: the error is reported on that file only, in its Markdown `ResultType` node (`convert4ap`) or its `error` field (`convert`).

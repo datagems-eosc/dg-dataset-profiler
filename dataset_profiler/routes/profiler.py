@@ -1,14 +1,17 @@
 import uuid
 import ray
 from fastapi import APIRouter, Depends
+from fastapi.concurrency import run_in_threadpool
 from enum import Enum
 from pydantic import BaseModel
 from typing import Optional, Dict, Any
 
 from dataset_profiler.job_manager import job_storing
 from dataset_profiler.job_manager import ray_client
+from dataset_profiler.job_manager import cdd_profile
 from dataset_profiler.job_manager.profile_job import profile_job, endpoint_specification_to_dataset
 from dataset_profiler.schemas.specification import ProfilingRequest
+from dataset_profiler.schemas.update_metadata import UpdateMetadataRequest
 from dataset_profiler.configs.config_logging import logger
 from dataset_profiler.routes.auth import validate_token
 from dataset_profiler.errors import ServiceError
@@ -299,6 +302,71 @@ async def get_cdd_profile_path_by_dataset_id(
 
     logger.info("Found CDD profile path", dataset_id=dataset_id, cdd_profile_path=cdd_profile_path)
     return CddProfilePathResponse(cdd_profile_path=cdd_profile_path)
+
+
+@router.post("/update_metadata/{dataset_id}")
+async def update_metadata(
+    dataset_id: str,
+    update_req: UpdateMetadataRequest,
+    token: Optional[Dict[str, Any]] = Depends(validate_token)
+) -> CddProfilePathResponse:
+    """
+    Rewrite the top-level metadata in the CDD profile of an onboarded dataset.
+
+    Called after a metadata edit (dg-feature-tracking#3), once MoMa holds the new
+    values. Only the profile's top-level keys change: `name`, `headline`,
+    `description`, `keywords` and `field_of_science`. Its files are kept as they are,
+    and the dataset is not profiled again. Pass the returned path to Cross-Dataset
+    Discovery's `/update-metadata/` so it re-indexes the dataset.
+
+    The call is synchronous and idempotent: the same request twice gives the same file.
+
+    ## Parameters
+    * **dataset_id** (str): The dataset's UUID
+    * **update_req** (UpdateMetadataRequest): The new values. Every field is optional;
+      only the fields sent, and not `null`, are rewritten. Other fields are ignored.
+
+    ## Returns
+    * **CddProfilePathResponse**: The path of the rewritten CDD profile. Nothing is
+      written when no CDD field was sent.
+
+    ## Raises
+    * **ServiceError** (`INVALID_DATASET_ID`): 422 if the dataset id is not a UUID
+    * **ServiceError** (`CDD_PROFILE_NOT_FOUND`): 404 if the dataset has no CDD profile
+    * **ServiceError** (`CDD_PROFILE_UNREADABLE`): 500 if the profile file is not a JSON object
+
+    ## Example
+    ```json
+    {
+      "cdd_profile_path": "/s3/cdd_profile/8930240b-a0e8-46e7-ace8-aab2b42fcc01.json"
+    }
+    ```
+    """
+    try:
+        dataset_id = str(uuid.UUID(dataset_id))
+    except ValueError:
+        raise ServiceError("INVALID_DATASET_ID", f"Dataset id {dataset_id!r} is not a UUID",
+                           context={"datasetId": dataset_id})
+
+    updates = update_req.cdd_updates()
+    caller = token or {}
+    logger.info("Received metadata update request", dataset_id=dataset_id,
+                updated_keys=sorted(updates), client_id=caller.get("azp"), user_id=caller.get("sub"))
+
+    path = await run_in_threadpool(cdd_profile.resolve_cdd_profile_path, dataset_id)
+    if path is None:
+        logger.warning("No CDD profile to update", dataset_id=dataset_id)
+        raise ServiceError("CDD_PROFILE_NOT_FOUND", "The dataset has no CDD profile.",
+                           context={"datasetId": dataset_id})
+
+    if not updates:
+        logger.info("No CDD profile field in the request, nothing written", dataset_id=dataset_id)
+        return CddProfilePathResponse(cdd_profile_path=path)
+
+    await run_in_threadpool(cdd_profile.update_cdd_top_level, path, updates)
+    logger.info("Updated CDD profile metadata", dataset_id=dataset_id, cdd_profile_path=path,
+                updated_keys=sorted(updates))
+    return CddProfilePathResponse(cdd_profile_path=path)
 
 
 class CleanUpRequest(BaseModel):

@@ -21,6 +21,7 @@ Concerning profiling specifically the following endpoints are used:
 - `/profiler/job_status/{profile_job_id}`: Check the status of the profiling job
 - `/profiler/profile/{profile_job_id}`: Retrieve the generated profile
 - `/profiler/cdd_profile_path/{dataset_id}`: Retrieve the CDD profile path by dataset ID
+- `/profiler/update_metadata/{dataset_id}`: Rewrite the top-level metadata of a dataset's CDD profile after a metadata edit. It runs in the API process, not on Ray: the CDD profile files are on the `/s3` mount, which the API pod has too (`CDD_PROFILE_PATH`)
 - `/profiler/clean_up`: Clean up resources for a completed job
 
 The MathE document endpoints, `/documents/convert4ap` and `/documents/convert`, convert PDF FileObjects to Markdown outside the profiling jobs; see [Document Converter](#document-converter).

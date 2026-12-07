@@ -68,8 +68,8 @@ CODES: Dict[str, ErrorSpec] = {s.code: s for s in [
           "The `/profiler` endpoints: the token is not allowed to call them, or none was sent.",
           "Call with a token of an allowed client."),
     _spec("SERVICE_NOT_CONFIGURED", 503, "system",
-          "A setting this request needs is missing on the deployment (MoMa URL, identity "
-          "provider or dataset storage).",
+          "A setting this request needs is missing on the deployment (MoMa or Gateway URL, "
+          "identity provider or dataset storage).",
           "Report it with the correlationId: the deployment must be fixed."),
     _spec("INTERNAL_ERROR", 500, "system", "An unexpected error. Its details are in the logs.",
           "Retry; if it persists, report it with the correlationId."),
@@ -93,6 +93,12 @@ CODES: Dict[str, ErrorSpec] = {s.code: s for s in [
     _spec("PROFILE_NOT_FOUND", 404, "system",
           "No profile for this job id: the job is unknown, still running or failed.",
           "Check `/profiler/job_status/{id}` and retry once it is ready."),
+    _spec("CDD_PROFILE_NOT_FOUND", 404, "system",
+          "The dataset has no CDD profile: it was never profiled, or its profile file is gone.",
+          "Profile the dataset first; the CDD profile is written when the heavy profile completes."),
+    _spec("CDD_PROFILE_UNREADABLE", 500, "system",
+          "The dataset's CDD profile file is not a JSON object. The path is in the logs.",
+          "Report it with the correlationId; re-profiling the dataset writes the file again."),
     # Document endpoints
     _spec("INVALID_AP", 422, "system",
           "The Analytical Pattern has no single `Document_Convert_Operator`, or its inputs and "
@@ -106,6 +112,11 @@ CODES: Dict[str, ErrorSpec] = {s.code: s for s in [
           "Check the id and the caller's access to the dataset."),
     _spec("FILE_OBJECT_ACCESS_DENIED", 403, "user", "MoMa refused the caller access to the FileObject.",
           "Ask for access to the dataset."),
+    _spec("DATASET_GRANT_REQUIRED", 403, "user",
+          "The caller lacks the context grant this endpoint needs on the dataset of a requested "
+          "file: `dg_ds-download` for `/documents/convert`, `dg_ds-search` for "
+          "`/documents/convert4ap`. `context` has `grant` and the `datasetIds` without it.",
+          "Ask the dataset's owner for the grant."),
     _spec("NOT_A_FILE_OBJECT", 400, "user", "The id names a node that is not a `cr:FileObject`.",
           "Send the id of a FileObject."),
     _spec("NOT_A_PDF", 400, "user", "The FileObject is not a PDF; only PDFs are converted.",
@@ -130,6 +141,11 @@ CODES: Dict[str, ErrorSpec] = {s.code: s for s in [
     _spec("MOMA_ERROR", 424, "system",
           "MoMa answered with an error or an unreadable answer. `causes` holds MoMa's error.",
           "See `causes`; retry if MoMa was unavailable."),
+    _spec("GATEWAY_UNREACHABLE", 424, "system",
+          "The Gateway could not be reached to check the caller's dataset grants.", "Retry shortly."),
+    _spec("GATEWAY_ERROR", 424, "system",
+          "The Gateway answered the grant check with an error or an unreadable answer. `causes` "
+          "holds the Gateway's error.", "See `causes`; retry if the Gateway was unavailable."),
 ]}
 
 # Codes for errors raised as plain HTTPException (FastAPI, Starlette, /profiler auth).

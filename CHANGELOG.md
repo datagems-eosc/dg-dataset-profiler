@@ -1,6 +1,46 @@
 # Changelog
 
-## Unreleased
+## v1.1.0 (unreleased)
+
+### Added: `POST /profiler/update_metadata/{dataset_id}`
+
+The profiler's part of editing a dataset's top-level metadata after onboarding ([dg-feature-tracking#3](https://github.com/datagems-eosc/dg-feature-tracking/issues/3)). The `DATASET_METADATA_UPDATE` workflow calls it after MoMa holds the new values. It rewrites the top-level metadata of the dataset's CDD profile file and answers with the file's path, which the workflow passes to Cross-Dataset Discovery's `/update-metadata/`.
+
+- **Only five keys change:** `name`, `headline`, `description`, `keywords` and `field_of_science`. The files in the profile are kept as they are, and the dataset is not profiled again.
+- **Same field names as `/trigger_profile`** (`fields_of_science` is written as `field_of_science`). Every field is optional: only the fields sent, and not `null`, are rewritten. Other fields (`license`, `doi`, ...) are ignored, so the caller may send the whole record.
+- **Synchronous and idempotent.** The API pod writes the file itself; there is no Ray job to poll. The same request twice gives the same file.
+- The file is written to a temporary file that then replaces it, so Cross-Dataset Discovery never reads half of one. Profiling now writes the CDD profile the same way.
+- Same authentication as every `/profiler` endpoint.
+
+| Status | Code | When |
+|---|---|---|
+| `200` | | `{"cdd_profile_path": "..."}`, also when no field was sent (nothing is written) |
+| `404` | `CDD_PROFILE_NOT_FOUND` (new) | The dataset has no CDD profile |
+| `422` | `INVALID_DATASET_ID` | The dataset id is not a UUID |
+| `422` | `VALIDATION_ERROR` | A field has the wrong type, or `name`, `headline` or `description` is empty |
+| `500` | `CDD_PROFILE_UNREADABLE` (new) | The profile file is not a JSON object |
+
+If the Redis entry of a profile is missing but the file is at `{CDD_PROFILE_PATH}{dataset_id}.json`, the file is used and the entry is stored again.
+
+**Upgrading.** No configuration change: the API deployments already mount `/s3` and set `CDD_PROFILE_PATH`. The OpenAPI file in the docs is regenerated; it also shows the error object of v1.0.4 now.
+
+### Changed: the document endpoints check the caller's grant on the dataset
+
+The last open item of #47 (A4). Until now `/documents/*` relied on MoMa, which returns a FileObject to anyone who may browse its dataset (`dg_ds-browse`), so browsing was enough to get the file's content. Each endpoint now requires the grant that fits what it returns, as dg-aai advised:
+
+| Endpoint | The caller gets | Grant on every file's dataset |
+|---|---|---|
+| `/documents/convert` | The Markdown | `dg_ds-download` |
+| `/documents/convert4ap` | Keywords (keyword matching searches the Markdown) | `dg_ds-search` |
+
+- The grants are read from the Gateway with the caller's token, one call per request (`GET /api/principal/me/context-grants/dataset`). Grants given through a user group count.
+- `dg_admin`, `dg_system` and `dg_dataset-curator` are not checked.
+- The check runs before the file is opened. A file outside any dataset folder is refused.
+- New codes: `403 DATASET_GRANT_REQUIRED` (`context.grant`, `context.datasetIds`), `424 GATEWAY_UNREACHABLE`, `424 GATEWAY_ERROR` (the Gateway's error in `causes`).
+
+**Upgrading.** Set `GATEWAY_API_URL` on the API deployment (`https://datagems-dev.scayle.es/gw` on dev, as the other services). Without it, callers without a privileged role get `503 SERVICE_NOT_CONFIGURED`. `DOCUMENTS_CONVERT_GRANT` and `DOCUMENTS_CONVERT4AP_GRANT` change the grants. MathE users need `dg_ds-search` on the MathE datasets, directly or through the MathE group.
+
+## v1.0.5 (07/12/2026)
 
 ### Changed: `/profiler` requires a verified token and a privileged role
 

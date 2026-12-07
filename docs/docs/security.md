@@ -37,7 +37,11 @@ The `/documents` endpoints verify tokens fully: RS256 signature against the
 Keycloak realm's keys, issuer, audience, expiry and realm role. They have their
 own switch, `DOCUMENTS_AUTH_ENABLED`, on by default and independent of
 `ENABLE_AUTH`, and they let in more roles (`DOCUMENTS_ALLOWED_ROLES`). They read files only through MoMa, with the caller's token, so
-MoMa checks the caller's grant on the dataset. A file is read only from the
+MoMa checks that the caller may browse the dataset. Reading the content needs
+more: `dg_ds-download` for `/documents/convert`, which returns the Markdown, and
+`dg_ds-search` for `/documents/convert4ap`, whose Markdown only feeds keyword
+matching. The grants are read from the Gateway with the caller's token; callers
+with `dg_admin`, `dg_system` or `dg_dataset-curator` are not checked. A file is read only from the
 dataset storage (`DATA_ROOT_PATH`), symlinks resolved, and only when it is a
 PDF; a `contentUrl` sent in the request is ignored. See
 [MathE Document Endpoints](mathe-documents.md#authentication).

@@ -34,6 +34,8 @@ assert_jq "$RESPONSE_FILE" '.paths | has("/profiler/trigger_profile")' \
     "Schema exposes /profiler/trigger_profile"
 assert_jq "$RESPONSE_FILE" '.paths | has("/profiler/job_status/{profile_job_id}")' \
     "Schema exposes /profiler/job_status"
+assert_jq "$RESPONSE_FILE" '.paths | has("/profiler/update_metadata/{dataset_id}")' \
+    "Schema exposes /profiler/update_metadata"
 
 step "Unknown job"
 api_request GET "/profiler/profile/00000000-0000-4000-8000-000000000000"
@@ -43,5 +45,14 @@ step "Unknown dataset CDD path"
 api_request GET "/profiler/cdd_profile_path/00000000-0000-4000-8000-000000000000"
 assert_status 200 "GET /profiler/cdd_profile_path for an unknown dataset responds"
 assert_jq "$RESPONSE_FILE" '.cdd_profile_path == null' "Path is null for an unknown dataset"
+
+step "Metadata update of an unknown dataset"
+UPDATE_BODY="${WORK_DIR}/update-metadata.json"
+printf '%s\n' '{"description": "Smoke test"}' > "$UPDATE_BODY"
+api_request POST "/profiler/update_metadata/00000000-0000-4000-8000-000000000000" "$UPDATE_BODY"
+assert_status 404 "POST /profiler/update_metadata for a dataset without a CDD profile returns 404"
+assert_jq "$RESPONSE_FILE" '.code == "CDD_PROFILE_NOT_FOUND"' "Error code is CDD_PROFILE_NOT_FOUND"
+api_request POST "/profiler/update_metadata/not-a-uuid" "$UPDATE_BODY"
+assert_status 422 "POST /profiler/update_metadata with a non-UUID id returns 422"
 
 finish_suite

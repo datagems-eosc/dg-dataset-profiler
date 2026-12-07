@@ -71,6 +71,21 @@ if heavy_checks_enabled; then
     step "CDD profile"
     assert_jq "$PROFILE_FILE" '(.cdd_profile.path // "") != ""' \
         "Response points at the generated CDD profile"
+
+    # The API answers with the path only; the file itself may not be readable
+    # from here (it lives on the API's volume), so the content is not checked.
+    step "Metadata update"
+    UPDATE_BODY="${WORK_DIR}/update-metadata.json"
+    printf '%s\n' '{"description": "Edited by the API test suite.", "keywords": ["math"], "license": "ignored"}' \
+        > "$UPDATE_BODY"
+    api_request POST "/profiler/update_metadata/${DATASET_ID}" "$UPDATE_BODY"
+    assert_status 200 "POST /profiler/update_metadata rewrites the CDD profile"
+    CDD_PATH="$(jq -r '.cdd_profile.path' "$PROFILE_FILE")"
+    assert_jq "$RESPONSE_FILE" ".cdd_profile_path == \"${CDD_PATH}\"" \
+        "It answers with the CDD profile path of the profiling job"
+    printf '%s\n' '{"description": ""}' > "$UPDATE_BODY"
+    api_request POST "/profiler/update_metadata/${DATASET_ID}" "$UPDATE_BODY"
+    assert_status 422 "An empty description is refused"
 fi
 
 step "Clean up"

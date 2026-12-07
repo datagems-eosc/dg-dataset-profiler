@@ -101,7 +101,8 @@ The FileObject id is turned into a file here, for now. A generic "FileObject to 
 1. The node is read from MoMa, `GET {MOMA_API_URL}/api/nodes/{fileObjectId}`, **with the caller's token**. MoMa answers only if the caller holds `dg_ds-browse` on the file's dataset, and answers 404 otherwise.
 2. The node must be a `cr:FileObject` with `encodingFormat` `application/pdf` and a `.pdf` `contentUrl`. Only PDFs are converted.
 3. `contentUrl` is mapped to the dataset storage: `s3://X` is `/s3/X`, as for the Gateway, and a mounted path (`/s3/dataset/...`), as older profiles store it, is taken as it is. Symlinks are resolved, and the file must lie under `DATA_ROOT_PATH` (`/s3/dataset/`) and, when the dataset is known, in that dataset's folder.
-4. The PDF must open and have at most `DOCUMENT_MAX_PAGES` (300) pages.
+4. The caller's grant on the file's dataset (its folder under `DATA_ROOT_PATH`) is checked, before the file is opened. See [Dataset grants](#dataset-grants).
+5. The PDF must open and have at most `DOCUMENT_MAX_PAGES` (300) pages.
 
 ## Modes
 
@@ -134,11 +135,11 @@ Conversions are kept in Redis for `DOCUMENT_CACHE_TTL_SECONDS` (30 days), keyed 
 | `200` | Converted. A file whose conversion failed carries `error`; the others are filled |
 | `400` | A FileObject is not a PDF, cannot be opened, has too many pages, or lies outside the dataset storage or the AP's dataset |
 | `401` | Missing, malformed, expired or wrongly signed token; wrong issuer or audience |
-| `403` | Token without an allowed role, or MoMa refused access |
+| `403` | Token without an allowed role, caller without the dataset grant (`DATASET_GRANT_REQUIRED`), or MoMa refused access |
 | `404` | A FileObject is unknown or not visible to the caller, or its file is missing on storage |
 | `422` | Malformed request or AP (no `Document_Convert_Operator`, no input FileObject, a FileObject without its Markdown node, unknown `mode`, several datasets), or more than `DOCUMENT_MAX_FILES` (20) files |
-| `424` | MoMa unreachable or failing |
-| `503` | Ray, the identity provider or the dataset storage unavailable, or `OIDC_ISSUER_URL` / `MOMA_API_URL` not set |
+| `424` | MoMa or the Gateway (grant check) unreachable or failing |
+| `503` | Ray, the identity provider or the dataset storage unavailable, or `OIDC_ISSUER_URL` / `MOMA_API_URL` / `GATEWAY_API_URL` not set |
 | `504` | `DOCUMENT_REQUEST_TIMEOUT_SECONDS` exceeded; the conversion goes on and fills the cache |
 
 The first failing FileObject, in request order, gives the error, and its id is in the message and in `context.fileObjectId`. Every error body is a DataGEMS error object with a stable `code` (e.g. `NOT_A_PDF`, `FILE_OBJECT_NOT_FOUND`, `MOMA_ERROR`), and MoMa's own error is forwarded in `causes`. See [Status & Error Codes](error-codes.md#document-conversion-documents) for every code.
@@ -150,16 +151,32 @@ As for the other DataGEMS services behind the Gateway, the token is the one the 
 1. verifies the token's RS256 signature against the Keycloak realm's keys, found through `{OIDC_ISSUER_URL}/.well-known/openid-configuration`;
 2. requires the issuer `OIDC_ISSUER_URL`, the audience `OIDC_AUDIENCE` and an unexpired token;
 3. requires one of the realm roles in `DOCUMENTS_ALLOWED_ROLES` (`user`, `dg_user`, `dg_system`), or a privileged one (`dg_admin`, `dg_system`, `dg_dataset-curator`);
-4. forwards the token to MoMa, which checks the caller's grant on the dataset.
+4. forwards the token to MoMa, which answers only if the caller holds `dg_ds-browse` on the dataset;
+5. checks the caller's context grant on the dataset of every file, below.
 
 The `/profiler` endpoints verify tokens the same way but accept only privileged roles, behind `ENABLE_AUTH`. The document endpoints have their own switch, `DOCUMENTS_AUTH_ENABLED`, **on by default**: turning `ENABLE_AUTH` off never opens them.
+
+### Dataset grants
+
+Browsing a dataset is not enough to read its files' content, so each endpoint requires the grant that fits what it returns (as agreed with dg-aai, #47):
+
+| Endpoint | The caller gets | Grant on every file's dataset |
+|---|---|---|
+| `POST /documents/convert` | The Markdown itself | `dg_ds-download` (`DOCUMENTS_CONVERT_GRANT`) |
+| `POST /documents/convert4ap` | Keywords: keyword matching searches the Markdown, and the user does not get the document | `dg_ds-search` (`DOCUMENTS_CONVERT4AP_GRANT`) |
+
+- The grants are read from the Gateway with the caller's token, in one call per request: `GET {GATEWAY_API_URL}/api/principal/me/context-grants/dataset?id=...`. It answers the caller's effective grants, given to the user or to a user group the user belongs to.
+- Callers with `dg_admin`, `dg_system` or `dg_dataset-curator` hold no context grants and are not checked, as in the other DataGEMS services.
+- A file that lies in no dataset folder is refused.
+- Without the grant: `403 DATASET_GRANT_REQUIRED`, with `context.grant` and `context.datasetIds`. Gateway down or failing: `424 GATEWAY_UNREACHABLE` / `GATEWAY_ERROR`, with the Gateway's error in `causes`.
+- With `DOCUMENTS_AUTH_ENABLED=false` nothing is checked.
 
 !!! note "Set up by others"
     Keycloak's `datagems` client scope must add the audience `dataset-profiler-api` (CITE). DMM must route the convert operator to `/documents/convert4ap` (UNIVR).
 
 ## Configuration
 
-Set them on both the API and the Ray deployments. Both mount `/s3`. The environment's hosts are not built in: the deploy repo sets `OIDC_ISSUER_URL` and `MOMA_API_URL`, and without them the document endpoints answer 503.
+Set them on both the API and the Ray deployments. Both mount `/s3`. The environment's hosts are not built in: the deploy repo sets `OIDC_ISSUER_URL`, `MOMA_API_URL` and `GATEWAY_API_URL`, and without them the document endpoints answer 503 (`GATEWAY_API_URL` only for callers that need a grant check).
 
 | Variable | Description | Default |
 |---|---|---|
@@ -169,6 +186,9 @@ Set them on both the API and the Ray deployments. Both mount `/s3`. The environm
 | `OIDC_VERIFY_SSL` | Verify the identity provider's TLS certificate | `true` |
 | `DOCUMENTS_ALLOWED_ROLES` | Comma-separated realm roles allowed in | `user,dg_user,dg_system` |
 | `MOMA_API_URL` | MoMa's base URL of the environment, e.g. `https://<host>/moma2/v1`; nodes are read from `{MOMA_API_URL}/api/nodes/{id}` | required, no default |
+| `GATEWAY_API_URL` | The Gateway's base URL of the environment, e.g. `https://<host>/gw`; grants are read from `{GATEWAY_API_URL}/api/principal/me/context-grants/dataset` | required, no default |
+| `DOCUMENTS_CONVERT_GRANT` | Grant `/documents/convert` requires on each file's dataset | `dg_ds-download` |
+| `DOCUMENTS_CONVERT4AP_GRANT` | Grant `/documents/convert4ap` requires on each file's dataset | `dg_ds-search` |
 | `DATA_ROOT_PATH` | The dataset storage; files outside it are refused | (shared with the profiler) |
 | `S3_MOUNT` | Where the bucket is mounted, for `s3://` URLs (`DOCUMENT_S3_MOUNT` is still read) | `/s3` |
 | `DOCUMENT_MAX_FILES` | Most files per request | `20` |

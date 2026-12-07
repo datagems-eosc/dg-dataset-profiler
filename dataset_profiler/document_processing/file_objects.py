@@ -11,6 +11,9 @@ module, so everything about resolution stays here.
 * Only the ``contentUrl`` MoMa returns is read, never one sent in the request.
 * The path must lie under the dataset storage (``DATA_ROOT_PATH``) and, when the
   request names the dataset, under that dataset's folder.
+* Lookup is in two steps, so that the caller's dataset grant is checked
+  (``dataset_grants``) after the file's dataset is known and before the file
+  is read: ``locate_file_object``, then ``read_located``.
 """
 
 import os
@@ -38,6 +41,15 @@ FILE_OBJECT_LABEL = "cr:FileObject"
 
 class FileObjectError(ServiceError):
     """A FileObject that cannot be converted: an error code of ``dataset_profiler.errors``."""
+
+
+@dataclass
+class LocatedFile:
+    file_object_id: str
+    path: str
+    # The dataset folder the file lies in, or None when it is not a dataset id.
+    dataset_id: Optional[str]
+    recorded_sha256: Optional[str] = None
 
 
 @dataclass
@@ -214,16 +226,34 @@ def check_dataset_id(dataset_id: Optional[str]) -> Optional[str]:
                               context={"datasetId": str(dataset_id)})
 
 
-def resolve_file_object(file_object_id: str, token: Optional[str],
-                        dataset_id: Optional[str] = None,
-                        correlation_id: Optional[str] = None) -> ResolvedFile:
-    """Look the FileObject up in MoMa and check its PDF. Blocking: run it in a thread."""
+def dataset_of(path: str) -> Optional[str]:
+    """The dataset a local path belongs to: its first folder under the dataset storage."""
+    relative = PurePosixPath(os.path.relpath(path, os.path.realpath(dataset_root() or "/")))
+    if not relative.parts or relative.parts[0] in (".", ".."):
+        return None
+    try:
+        return str(uuid.UUID(relative.parts[0]))
+    except ValueError:
+        return None
+
+
+def locate_file_object(file_object_id: str, token: Optional[str],
+                       dataset_id: Optional[str] = None,
+                       correlation_id: Optional[str] = None) -> LocatedFile:
+    """Look the FileObject up in MoMa: its PDF's local path and dataset. Blocking."""
     node = fetch_node(file_object_id, token, correlation_id)
     content_url = check_pdf(file_object_id, node)
     path = local_path(file_object_id, content_url, dataset_id)
-    pages, sha256 = inspect_pdf(file_object_id, path)
-    recorded = (node.get("properties") or {}).get("sha256")
-    if recorded and recorded != sha256:
+    return LocatedFile(file_object_id=file_object_id, path=path, dataset_id=dataset_of(path),
+                       recorded_sha256=(node.get("properties") or {}).get("sha256"))
+
+
+def read_located(located: LocatedFile) -> ResolvedFile:
+    """Open the located PDF: pages and content hash. Blocking: run it in a thread."""
+    pages, sha256 = inspect_pdf(located.file_object_id, located.path)
+    if located.recorded_sha256 and located.recorded_sha256 != sha256:
         logger.warning("FileObject content differs from its profile's sha256",
-                       file_object_id=file_object_id, profile_sha256=recorded, sha256=sha256)
-    return ResolvedFile(file_object_id=file_object_id, path=path, pages=pages, sha256=sha256)
+                       file_object_id=located.file_object_id,
+                       profile_sha256=located.recorded_sha256, sha256=sha256)
+    return ResolvedFile(file_object_id=located.file_object_id, path=located.path, pages=pages,
+                        sha256=sha256)

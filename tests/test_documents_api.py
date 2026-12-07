@@ -1,7 +1,7 @@
-"""MathE document endpoints: auth, FileObject lookup, the AP, the cache, Ray and timeouts.
+"""MathE document endpoints: auth, grants, FileObject lookup, the AP, the cache, Ray and timeouts.
 
 Tokens are real RS256 JWTs signed with a key generated here. The identity
-provider's keys, MoMa, Redis and Ray are faked; the files are real, under a
+provider's keys, MoMa, the Gateway's grant lookup, Redis and Ray are faked; the files are real, under a
 temporary "/s3" mount.
 """
 
@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from dataset_profiler.document_processing import file_objects, markdown_cache
+from dataset_profiler.document_processing import dataset_grants, file_objects, markdown_cache
 from dataset_profiler.document_processing.service import ConversionMode, ConvertResult
 from dataset_profiler.document_processing.vlm_transcription import TranscriptionError
 from dataset_profiler.errors import install_error_handling
@@ -41,6 +41,8 @@ OPERATOR = "a3e5d9c2-71f4-4b8e-8c0a-5e2b9d4f6c11"
 KEYWORDS_OPERATOR = "b1c2d3e4-f5a6-4b7c-8d9e-0f1a2b3c4d5e"
 FILE_A = "5b2d8f17-9c4e-4a63-8d1b-7e0f2a6c9d13"
 FILE_B = "7c3e9a28-0d5f-4b74-9e2c-8f1a3b7d0e24"
+GATEWAY = "https://gateway.test/gw"
+ALL_GRANTS = {"dg_ds-browse", "dg_ds-search", "dg_ds-download"}
 
 
 def make_token(roles=("dg_user",), audience=AUDIENCE, issuer=ISSUER, key=SIGNING_KEY,
@@ -98,6 +100,22 @@ class FakeMoMa:
                                json=lambda: node, text="")
 
 
+class FakeGateway:
+    """The Gateway's GET /api/principal/me/context-grants/dataset: the caller's roles per dataset."""
+
+    def __init__(self):
+        self.grants = {DATASET: set(ALL_GRANTS), OTHER_DATASET: set(ALL_GRANTS)}
+        self.calls, self.down, self.answer = [], False, None
+
+    def get(self, url, headers, timeout, params):
+        self.calls.append((url, headers, [value for _, value in params]))
+        if self.down:
+            raise requests.ConnectionError("connection refused")
+        status, body = self.answer or (200, {d: sorted(self.grants[d])
+                                             for _, d in params if d in self.grants})
+        return SimpleNamespace(status_code=status, ok=status < 400, json=lambda: body, text="")
+
+
 class FakeRay:
     """Runs each task in-process when it is submitted; records the submissions."""
 
@@ -150,6 +168,23 @@ def moma(monkeypatch, storage):
 
 
 @pytest.fixture
+def gateway(monkeypatch, moma):
+    """Both services answer through requests.get: calls to the Gateway go to the fake Gateway."""
+    fake = FakeGateway()
+
+    def route(url, headers, timeout, params=None):
+        if url.startswith(GATEWAY):
+            return fake.get(url, headers, timeout, params)
+        return moma.get(url, headers=headers, timeout=timeout)
+
+    monkeypatch.setattr(dataset_grants.requests, "get", route)
+    monkeypatch.setenv("GATEWAY_API_URL", GATEWAY + "/")
+    for name in ("DOCUMENTS_CONVERT_GRANT", "DOCUMENTS_CONVERT4AP_GRANT"):
+        monkeypatch.delenv(name, raising=False)
+    return fake
+
+
+@pytest.fixture
 def redis(monkeypatch):
     fake = FakeRedis()
     monkeypatch.setattr(markdown_cache, "get_redis_client", lambda: fake)
@@ -180,7 +215,7 @@ def ray(monkeypatch):
 
 
 @pytest.fixture
-def app(monkeypatch, moma, redis, converted, ray):
+def app(monkeypatch, moma, gateway, redis, converted, ray):
     monkeypatch.setenv("DOCUMENTS_AUTH_ENABLED", "true")
     monkeypatch.setenv("OIDC_ISSUER_URL", ISSUER)
     monkeypatch.setenv("OIDC_AUDIENCE", AUDIENCE)
@@ -700,3 +735,112 @@ def test_a_generated_correlation_id_is_sent_to_moma(client, moma):
     response = post_ap(client, make_ap())
     (_, headers), = moma.calls
     assert headers["x-tracking-correlation"] == response.headers["x-tracking-correlation"]
+
+
+# --- dataset grants (issue #47, A4) -------------------------------------------------------
+
+def convert(client, files=(FILE_A,), **kwargs):
+    return client.post("/documents/convert", headers=kwargs.pop("headers", auth()),
+                       json={"fileObjectIds": list(files), "mode": "fast"}, **kwargs)
+
+
+def test_convert4ap_needs_the_search_grant(client, gateway, converted):
+    gateway.grants[DATASET] = {"dg_ds-browse"}
+    response = post_ap(client, make_ap())
+    assert response.status_code == 403
+    body = response.json()
+    assert body["code"] == "DATASET_GRANT_REQUIRED" and body["visibility"] == "user"
+    assert body["context"] == {"grant": "dg_ds-search", "datasetIds": [DATASET]}
+    assert converted == []
+
+    gateway.grants[DATASET] = {"dg_ds-browse", "dg_ds-search"}
+    assert post_ap(client, make_ap()).status_code == 200
+
+
+def test_convert_needs_the_download_grant(client, gateway):
+    gateway.grants[DATASET] = {"dg_ds-browse", "dg_ds-search"}
+    response = convert(client)
+    assert response.status_code == 403
+    assert response.json()["context"] == {"grant": "dg_ds-download", "datasetIds": [DATASET]}
+
+    gateway.grants[DATASET].add("dg_ds-download")
+    assert convert(client).status_code == 200
+
+
+def test_the_gateway_gets_the_callers_token_once_for_all_files(client, gateway):
+    token = make_token()
+    response = post_ap(client, make_ap(files=(FILE_A, FILE_B)),
+                       headers={**auth(token), "x-tracking-correlation": "grant-check-1"})
+    assert response.status_code == 200
+    ((url, headers, ids),) = gateway.calls
+    assert url == f"{GATEWAY}/api/principal/me/context-grants/dataset"
+    assert headers["Authorization"] == f"Bearer {token}"
+    assert headers["x-tracking-correlation"] == "grant-check-1"
+    assert ids == [DATASET]
+
+
+def test_every_dataset_needs_the_grant(client, gateway, moma):
+    moma.add_pdf(FILE_B, f"s3://dataset/{OTHER_DATASET}/secret.pdf")
+    gateway.grants[OTHER_DATASET] = {"dg_ds-browse"}
+    response = convert(client, files=(FILE_A, FILE_B))
+    assert response.status_code == 403
+    assert response.json()["context"]["datasetIds"] == [OTHER_DATASET]
+
+
+def test_the_grant_is_checked_before_the_file_is_read(client, gateway, moma):
+    moma.add_pdf(FILE_A, f"s3://dataset/{DATASET}/broken.pdf")
+    gateway.grants[DATASET] = set()
+    assert post_ap(client, make_ap()).status_code == 403
+
+
+def test_a_file_outside_a_dataset_folder_is_refused(client, gateway, moma, storage):
+    shutil.copy(PDF, storage / "dataset" / "shared.pdf")
+    moma.add_pdf(FILE_A, "s3://dataset/shared.pdf")
+    response = post_ap(client, make_ap(dataset=None))
+    assert response.status_code == 403
+    assert response.json()["context"]["datasetIds"] == []
+
+
+@pytest.mark.parametrize("role", ["dg_admin", "dg_system", "dg_dataset-curator"])
+def test_privileged_callers_need_no_grant(client, gateway, monkeypatch, role):
+    gateway.grants = {}
+    monkeypatch.delenv("GATEWAY_API_URL")
+    headers = auth(make_token(roles=[role]))
+    assert post_ap(client, make_ap(), headers=headers).status_code == 200
+    assert convert(client, headers=headers).status_code == 200
+    assert gateway.calls == []
+
+
+def test_no_grant_check_when_auth_is_off(client, gateway, monkeypatch):
+    monkeypatch.setenv("DOCUMENTS_AUTH_ENABLED", "false")
+    gateway.grants = {}
+    assert client.post("/documents/convert", json={"fileObjectIds": [FILE_A]}).status_code == 200
+    assert gateway.calls == []
+
+
+def test_the_grants_are_configurable(client, gateway, monkeypatch):
+    monkeypatch.setenv("DOCUMENTS_CONVERT4AP_GRANT", "dg_ds-download")
+    gateway.grants[DATASET] = {"dg_ds-search"}
+    assert post_ap(client, make_ap()).json()["context"]["grant"] == "dg_ds-download"
+
+
+def test_gateway_unreachable_is_424(client, gateway):
+    gateway.down = True
+    assert post_ap(client, make_ap()).json()["code"] == "GATEWAY_UNREACHABLE"
+
+
+def test_gateway_error_is_424_with_its_cause(client, gateway):
+    gateway.answer = (401, {"source": "dg-app-api", "code": "UNAUTHENTICATED", "visibility": "system",
+                            "message": "Not authenticated"})
+    response = post_ap(client, make_ap())
+    assert response.status_code == 424
+    body = response.json()
+    assert body["code"] == "GATEWAY_ERROR"
+    assert body["causes"][0] == {"statusCode": 401, "source": "dg-app-api",
+                                 "code": "UNAUTHENTICATED", "visibility": "system",
+                                 "message": "Not authenticated"}
+
+
+def test_gateway_not_configured_is_503(client, monkeypatch):
+    monkeypatch.delenv("GATEWAY_API_URL")
+    assert post_ap(client, make_ap()).json()["code"] == "SERVICE_NOT_CONFIGURED"
