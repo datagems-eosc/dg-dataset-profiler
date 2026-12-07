@@ -25,8 +25,8 @@ from pathlib import Path
 # Base URL of the running API (see docker-compose-dev.yml: api -> host port 8000).
 BASE_URL = os.getenv("PROFILER_API_URL", "http://localhost:8000")
 
-# The API guards every endpoint with an HTTPBearer dependency, so a token must be
-# present even when ENABLE_AUTH is false (in which case the value is not verified).
+# Ignored when the API runs with ENABLE_AUTH=false (as in .env.example). With
+# ENABLE_AUTH=true it must be a real Keycloak token with a privileged realm role.
 AUTH_TOKEN = os.getenv("PROFILER_API_TOKEN", "test-token")
 
 # Host-side location of the dataset assets. The Ray worker resolves RawDataPath

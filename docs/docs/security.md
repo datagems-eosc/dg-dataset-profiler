@@ -4,55 +4,39 @@ This page summarizes the security-relevant aspects of the Dataset Profiler servi
 
 ## Authentication
 
-The API supports optional token-based authentication, toggled with the
-`ENABLE_AUTH` environment variable.
+The `/profiler` endpoints require a Keycloak access token in the
+`Authorization: Bearer <token>` header (issue #47). The token is verified as for
+the document endpoints:
 
-- When `ENABLE_AUTH=false` (the default), the endpoints are accessible without a token.
-- When `ENABLE_AUTH=true`, every profiler endpoint requires a JWT supplied as a
-  Bearer token in the `Authorization` header.
+1. its RS256 signature against the realm's keys, found through
+   `{OIDC_ISSUER_URL}/.well-known/openid-configuration`;
+2. the issuer `OIDC_ISSUER_URL`, the audience `OIDC_AUDIENCE` and an unexpired token;
+3. one of the realm roles in `PROFILER_ALLOWED_ROLES`, by default `dg_admin`,
+   `dg_system` or `dg_dataset-curator`.
 
-The service decodes the JWT **without verifying its signature** and only checks
-that the `client_id` claim equals `airflow`. Requests with a missing or malformed
-token are rejected with `401 Unauthorized`; valid tokens whose `client_id` is not
-`airflow` are rejected with `403 Forbidden`.
+The caller is dg-data-workflow's Airflow client. It gets a `client_credentials`
+token with scope `datagems`, which adds the `dataset-profiler` audience, and its
+service account holds `dg_system`.
 
-See the [Configuration](configuration.md#authentication) section for the expected
-token payload and more details.
+| Status | Code | When |
+|---|---|---|
+| `401` | `AUTH_TOKEN_MISSING` | No bearer token |
+| `401` | `AUTH_TOKEN_INVALID` | Malformed, wrongly signed or expired token; wrong issuer or audience |
+| `403` | `AUTH_ROLE_REQUIRED` | Valid token without one of the allowed roles |
+| `503` | `AUTH_UNAVAILABLE` | The realm's keys cannot be fetched |
+| `503` | `SERVICE_NOT_CONFIGURED` | `OIDC_ISSUER_URL` is not set |
 
-!!! warning "Signature verification"
-
-    The current implementation does not verify the JWT signature; it trusts the
-    upstream gateway to do so. Authentication should therefore be relied upon only
-    behind a trusted gateway that performs full token validation.
-
-### Shadow check of the stricter rule (issue #47)
-
-The profiler endpoints will move to the same verification as the document
-endpoints: signature, issuer, audience and expiry, plus a privileged realm role
-(`dg_admin`, `dg_system` or `dg_dataset-curator`). Before that is enforced, every
-profiler request is also checked against the new rule, and the result is only
-logged as `Profiler auth shadow check`. The log line carries the caller's
-`azp`, `client_id`, `sub`, audience (`aud`) and realm roles. It also carries
-`current_decision`, what today's check does, and `decision`, what the new rule
-would do: `allow`, `deny_role`, `deny_token` (with `reason`, e.g.
-`InvalidAudienceError`) or `unverifiable`. `would_change` marks the requests the
-switch would affect. The answer is never changed, and the token is never logged.
-
-The check runs whenever `OIDC_ISSUER_URL` is set, also with `ENABLE_AUTH=false`.
-`PROFILER_AUTH_SHADOW=false` turns it off. After the realm's keys could not be
-fetched, it pauses for 5 minutes.
-
-```bash
-kubectl -n athenarc logs deploy/dg-dataset-profiler-api --since=72h \
-  | grep "Profiler auth shadow check"
-```
+`ENABLE_AUTH` is on by default. `ENABLE_AUTH=false` turns the check off, for
+local runs and tests only: every request is then let in, with or without a
+token. Up to v1.0.4 the token was decoded without verifying its signature and
+only had to carry `client_id: airflow`.
 
 ### MathE document endpoints
 
 The `/documents` endpoints verify tokens fully: RS256 signature against the
 Keycloak realm's keys, issuer, audience, expiry and realm role. They have their
 own switch, `DOCUMENTS_AUTH_ENABLED`, on by default and independent of
-`ENABLE_AUTH`. They read files only through MoMa, with the caller's token, so
+`ENABLE_AUTH`, and they let in more roles (`DOCUMENTS_ALLOWED_ROLES`). They read files only through MoMa, with the caller's token, so
 MoMa checks the caller's grant on the dataset. A file is read only from the
 dataset storage (`DATA_ROOT_PATH`), symlinks resolved, and only when it is a
 PDF; a `contentUrl` sent in the request is ignored. See

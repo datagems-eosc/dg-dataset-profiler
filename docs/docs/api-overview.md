@@ -4,13 +4,13 @@ The Dataset Profiler service provides a RESTful API for submitting profiling job
 
 ## Authentication
 
-The API can be configured to require authentication using JWT tokens. When authentication is enabled (via the `ENABLE_AUTH` environment variable), all API requests must include a valid JWT token in the Authorization header:
+The profiling endpoints require a Keycloak access token (`ENABLE_AUTH`, on by default) in the Authorization header:
 
 ```
 Authorization: Bearer <token>
 ```
 
-The token must contain a `client_id` claim with the value `airflow`. See the [Configuration](configuration.md#authentication) section for more details on authentication.
+The token must be valid for this environment's realm, carry the audience `dataset-profiler` and one of the realm roles `dg_admin`, `dg_system` or `dg_dataset-curator`. See [Security](security.md#authentication) for details.
 
 ## Base URL
 

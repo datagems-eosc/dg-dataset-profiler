@@ -114,7 +114,7 @@ All knobs are environment variables:
 | Variable | Default | Meaning |
 |---|---|---|
 | `PROFILER_API_URL` | `http://localhost:8000` | API base URL |
-| `PROFILER_API_TOKEN` | a JWT with `client_id: airflow` | Bearer token. The endpoints require the header even when `ENABLE_AUTH=false`. Under `ENABLE_AUTH=true` the API decodes the JWT **without verifying the signature** and only checks `client_id == "airflow"`, so the built-in default works in both modes |
+| `PROFILER_API_TOKEN` | an unsigned placeholder JWT | Bearer token. Ignored when the API runs with `ENABLE_AUTH=false`, as in `.env.example`. Under `ENABLE_AUTH=true` it must be a real Keycloak access token of the API's realm, with audience `dataset-profiler` and one of the roles `dg_admin`, `dg_system`, `dg_dataset-curator` |
 | `PROFILER_PATH_STRIP_PREFIX` | `tests/assets/` | Prefix stripped from the `RawDataPath` paths in the spec files. Set it empty (`PROFILER_PATH_STRIP_PREFIX=`) when the worker's `DATA_ROOT_PATH` is the repository root rather than `…/tests/assets/` |
 | `PROFILER_JOB_TIMEOUT` | `1200` | Seconds to wait for a job to reach a terminal state |
 | `PROFILER_POLL_INTERVAL` | `5` | Seconds between status polls |
@@ -216,9 +216,9 @@ Stop-gap: `docker exec -u root ray-head pip install typing_extensions==4.13.1`
 then restart both containers. The real fix belongs in `Dockerfile.ray`, which
 should install the locked versions rather than resolving afresh.
 
-**Everything returns 401 with `{"detail": "Invalid authentication token"}`.**
-The API has `ENABLE_AUTH=true` and `PROFILER_API_TOKEN` is not a JWT. The
-default token works; a plain string does not.
+**Everything returns 401 (`AUTH_TOKEN_INVALID` or `AUTH_TOKEN_MISSING`).**
+The API has `ENABLE_AUTH=true`. Set `ENABLE_AUTH=false` in `.env` for local
+runs, or pass a real access token in `PROFILER_API_TOKEN`.
 
 **Record sets have empty `semanticType`, or the job fails on a database
 dataset.** The SCAYLE VPN is down. Annotation degrades silently (reported as a

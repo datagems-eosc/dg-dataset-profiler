@@ -1,183 +1,66 @@
-"""Authentication of the ``/profiler`` endpoints.
+"""Authentication of the ``/profiler`` endpoints (issue #47).
 
-What is enforced is unchanged: with ``ENABLE_AUTH=true`` the token is decoded
-without checking its signature and must carry ``client_id == "airflow"``.
+With ``ENABLE_AUTH`` on (the default), every request needs a Keycloak access
+token that is verified like the document endpoints' tokens (RS256 signature
+against the realm's keys, issuer ``OIDC_ISSUER_URL``, audience ``OIDC_AUDIENCE``,
+expiry) and that carries a privileged realm role: ``dg_admin``, ``dg_system`` or
+``dg_dataset-curator`` (``PROFILER_ALLOWED_ROLES``). The caller is the
+dg-data-workflow's Airflow client, which holds ``dg_system``.
 
-Issue #47 replaces this with a verified token (signature, issuer, audience,
-expiry, as the document endpoints check it) and a privileged realm role
-(``dg_admin``, ``dg_system`` or ``dg_dataset-curator``). Before enforcing that, a
-**shadow check** evaluates the new rule on every request and only logs the
-result ("Profiler auth shadow check"): the caller's ``azp``, audience and realm
-roles, today's decision and the one the new rule would take. It never changes
-the answer and never logs the token. ``PROFILER_AUTH_SHADOW=false`` turns it off;
-it is skipped when ``OIDC_ISSUER_URL`` is not set, and pauses for 5 minutes after
-the identity provider's keys could not be fetched.
+Until v1.0.4 the token was decoded without checking its signature and only had
+to carry ``client_id == "airflow"``, so anyone could forge one.
 """
 
 import os
-import time
-from typing import Any, Dict, Optional
+from typing import Optional
 
-import jwt
-from fastapi import HTTPException, Request, Security
+from fastapi import Security
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from dataset_profiler.configs.config_logging import logger
 from dataset_profiler.errors import ServiceError
 from dataset_profiler.routes.document_auth import verified_claims
 
-security = HTTPBearer()
-ENABLE_AUTH = os.environ.get("ENABLE_AUTH", "false").lower() == "true"
+# auto_error=False: a missing token is answered here, as a 401 in the common
+# error format, instead of FastAPI's 403 "Not authenticated".
+security = HTTPBearer(auto_error=False)
 
-# The realm roles the enforced check of issue #47 will accept on /profiler.
-PROFILER_ROLES = {"dg_admin", "dg_system", "dg_dataset-curator"}
-# After the identity provider's keys could not be fetched, the shadow check pauses
-# this long: a failed fetch is not cached, and each retry can take 10 s.
-SHADOW_BACKOFF_SECONDS = 300
-_shadow_paused_until = 0.0
+DEFAULT_PROFILER_ROLES = "dg_admin,dg_system,dg_dataset-curator"
 
 
-def _shadow_enabled() -> bool:
-    return os.environ.get("PROFILER_AUTH_SHADOW", "true").lower() in ["1", "true", "yes", "on"]
+def is_auth_enabled() -> bool:
+    return os.environ.get("ENABLE_AUTH", "true").lower() in ["1", "true", "yes", "on"]
 
 
-def _as_list(value: Any) -> list:
-    if value is None:
-        return []
-    return list(value) if isinstance(value, (list, tuple)) else [value]
+def profiler_roles() -> set[str]:
+    raw = os.environ.get("PROFILER_ALLOWED_ROLES") or DEFAULT_PROFILER_ROLES
+    return {role.strip() for role in raw.split(",") if role.strip()}
 
 
-def _realm_roles(claims: dict) -> set:
+def _realm_roles(claims: dict) -> set[str]:
     return set((claims.get("realm_access") or {}).get("roles") or [])
 
 
-def current_decision(token: str) -> str:
-    """What today's check does with the token (the rule validate_token enforces)."""
-    if not ENABLE_AUTH:
-        return "allow_auth_off"
-    try:
-        payload = jwt.decode(token, options={"verify_signature": False})
-    except jwt.PyJWTError:
-        return "deny_token"
-    return "allow" if payload.get("client_id") == "airflow" else "deny_client"
-
-
-def shadow_decision(token: str) -> Dict[str, Any]:
-    """The decision the enforced #47 rule would take, with what the caller's token holds.
-
-    ``decision`` is ``allow``, ``deny_role`` (verified, but no privileged role),
-    ``deny_token`` (signature, issuer, audience or expiry not valid) or
-    ``unverifiable`` (keys or issuer unavailable: it would answer 503).
-    """
-    try:
-        unverified = jwt.decode(token, options={"verify_signature": False})
-    except jwt.PyJWTError:
-        unverified = {}
-    record: Dict[str, Any] = {
-        "azp": unverified.get("azp"),
-        "client_id": unverified.get("client_id"),
-        "sub": unverified.get("sub"),
-        "iss": unverified.get("iss"),
-        "aud": _as_list(unverified.get("aud")),
-        "roles": sorted(_realm_roles(unverified)),
-    }
-    try:
-        claims = verified_claims(token, log_rejections=False)
-    except ServiceError as e:
-        cause = e.__cause__
-        token_problem = e.code == "AUTH_TOKEN_INVALID"
-        record.update(
-            decision="deny_token" if token_problem else "unverifiable",
-            would_allow=False,
-            reason=type(cause).__name__ if cause is not None else e.code,
-            # PyJWT's messages name the failed check ("Audience doesn't match"); a
-            # network error's text is not logged here (it is logged where it happens).
-            reason_detail=str(cause)[:200] if isinstance(cause, jwt.PyJWTError) else e.message,
-        )
-        return record
-    matched = sorted(_realm_roles(claims) & PROFILER_ROLES)
-    record.update(decision="allow" if matched else "deny_role", would_allow=bool(matched),
-                  matched_roles=matched)
-    return record
-
-
-def _log_shadow(token: str, request: Optional[Request]) -> None:
-    global _shadow_paused_until
-    if not _shadow_enabled() or not os.environ.get("OIDC_ISSUER_URL"):
-        return
-    if time.monotonic() < _shadow_paused_until:
-        return
-    try:
-        record = shadow_decision(token)
-        if record["decision"] == "unverifiable":
-            _shadow_paused_until = time.monotonic() + SHADOW_BACKOFF_SECONDS
-        today = current_decision(token)
-        logger.info("Profiler auth shadow check",
-                    path=request.url.path if request is not None else None,
-                    current_decision=today,
-                    would_change=(today.startswith("allow")) != record["would_allow"],
-                    **record)
-    except Exception as e:  # noqa: BLE001 - the shadow check must never affect a request
-        logger.warning("Profiler auth shadow check failed", error_type=type(e).__name__)
-
-
 def validate_token(
-    request: Request = None,
-    credentials: HTTPAuthorizationCredentials = Security(security),
+    credentials: Optional[HTTPAuthorizationCredentials] = Security(security),
 ) -> Optional[dict]:
+    """FastAPI dependency: the caller's verified claims, or None when ENABLE_AUTH is off.
+
+    Raises ServiceError: ``AUTH_TOKEN_MISSING`` or ``AUTH_TOKEN_INVALID`` (401),
+    ``AUTH_ROLE_REQUIRED`` (403), ``AUTH_UNAVAILABLE`` or ``SERVICE_NOT_CONFIGURED`` (503).
     """
-    Validate the JWT token from the Authorization header.
-
-    Args:
-        request: The request, for the shadow check's log line
-        credentials: The credentials extracted from the Authorization header
-
-    Returns:
-        The decoded token payload if valid
-
-    Raises:
-        HTTPException: If the token is invalid or missing when auth is enabled
-    """
-    _log_shadow(credentials.credentials, request)
-
-    if not ENABLE_AUTH:
+    if not is_auth_enabled():
         return None
+    if credentials is None or not credentials.credentials:
+        raise ServiceError("AUTH_TOKEN_MISSING", "Missing bearer token",
+                           headers={"WWW-Authenticate": "Bearer"})
 
-    try:
-        token = credentials.credentials
-        # We're not verifying the signature since we're only checking the client_id
-        payload = jwt.decode(token, options={"verify_signature": False})
-
-        # Check if client_id is 'airflow'
-        if payload.get("client_id") != "airflow":
-            logger.warning("Invalid client_id in token", client_id=payload.get("client_id"))
-            raise HTTPException(
-                status_code=403,
-                detail="Invalid client credentials"
-            )
-        return payload
-    except jwt.PyJWTError as e:
-        logger.warning("JWT validation error", error=str(e))
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid authentication token"
-        )
-
-
-def get_token_if_enabled(
-    credentials: HTTPAuthorizationCredentials = Security(security)
-) -> Optional[dict]:
-    """
-    Get the token payload if auth is enabled, otherwise return None.
-    This dependency can be used when auth is optional based on ENABLE_AUTH.
-
-    Args:
-        credentials: The credentials extracted from the Authorization header
-
-    Returns:
-        The decoded token payload if auth is enabled and token is valid, None otherwise
-    """
-    if not ENABLE_AUTH:
-        return None
-
-    return validate_token(credentials=credentials)
+    claims = verified_claims(credentials.credentials)
+    accepted = profiler_roles()
+    if not _realm_roles(claims) & accepted:
+        logger.warning("Profiler caller lacks the required role", user_id=claims.get("sub"),
+                       client_id=claims.get("azp"), roles=sorted(_realm_roles(claims)))
+        raise ServiceError("AUTH_ROLE_REQUIRED",
+                           f"One of these roles is required: {', '.join(sorted(accepted))}",
+                           context={"roles": sorted(accepted)})
+    return claims

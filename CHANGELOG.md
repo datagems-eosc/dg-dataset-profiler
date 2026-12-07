@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+### Changed: `/profiler` requires a verified token and a privileged role
+
+This closes #47. The `/profiler` endpoints now verify the token as the document endpoints do: RS256 signature against the realm's keys, issuer `OIDC_ISSUER_URL`, audience `OIDC_AUDIENCE` and expiry. The token must also carry one of the realm roles `dg_admin`, `dg_system` or `dg_dataset-curator` (`PROFILER_ALLOWED_ROLES`). Up to v1.0.4 the token was decoded without checking its signature and only had to carry `client_id: airflow`, so anyone could forge one.
+
+| Status | Code | When |
+|---|---|---|
+| `401` | `AUTH_TOKEN_MISSING` | No bearer token (was a `403` from FastAPI) |
+| `401` | `AUTH_TOKEN_INVALID` | Malformed, wrongly signed or expired token; wrong issuer or audience |
+| `403` | `AUTH_ROLE_REQUIRED` | Valid token without an allowed role (was `client_id` not `airflow`) |
+| `503` | `AUTH_UNAVAILABLE`, `SERVICE_NOT_CONFIGURED` | Realm keys unreachable, or `OIDC_ISSUER_URL` not set |
+
+- **`ENABLE_AUTH` is on by default** (was off). `ENABLE_AUTH=false` is for local runs only; it then lets every request in, with or without a token.
+- **The only caller is ready.** v1.0.4's shadow check showed it on dev on 07/12/2026: every call of dg-data-workflow's Airflow client (`azp: airflow`, scope `datagems`) carried `dg_system` and the audience `dataset-profiler`.
+- **The shadow check is removed**, together with `PROFILER_AUTH_SHADOW`. Refused requests are logged with the reason.
+- `scripts/test_api` and `integration_tests` need a real Keycloak token when they run against an API with `ENABLE_AUTH=true`. Their unsigned default token is now refused.
+
+**Upgrading.** The deploy repos already set `OIDC_ISSUER_URL` and `OIDC_AUDIENCE=dataset-profiler`. Dev sets `ENABLE_AUTH: "false"` for testing, and that still turns the check off. Prod sets `ENABLE_AUTH: "true"`. Before deploying there, check that prod's Airflow client holds `dg_system`: run one onboarding on v1.0.4 and read its `Profiler auth shadow check` log line.
+
 ## v1.0.4 (03/12/2026)
 
 A patch release for the QA issues #47, #48 and #49. Nothing in it breaks an existing caller:

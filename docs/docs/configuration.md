@@ -88,8 +88,8 @@ Environment variables can be used to override configuration values. The followin
 | REDIS_PORT | Redis port | 6379 |
 | REDIS_DB | Redis database number | 0 |
 | BASE_URL | Root path prefix the API is served under (FastAPI `root_path`) | '' |
-| ENABLE_AUTH | Enable API authentication | false |
-| PROFILER_AUTH_SHADOW | Log, for every profiler request, what the verified-token and role rule of issue #47 would decide, without enforcing it (see [Security](security.md#shadow-check-of-the-stricter-rule-issue-47)). Needs `OIDC_ISSUER_URL` | true |
+| ENABLE_AUTH | Require a verified Keycloak token with a privileged role on the `/profiler` endpoints (see [Authentication](#authentication)). Turn it off only for local runs | true |
+| PROFILER_ALLOWED_ROLES | Comma-separated realm roles let in to the `/profiler` endpoints | dg_admin,dg_system,dg_dataset-curator |
 | ENABLE_DATA_QUALITY | Enable LLM-based data quality error detection for tabular record sets (see [Data Quality](data-quality.md)) | false |
 | ENABLE_DB_STATISTICS | Compute column statistics of database tables. Every row is read: tables up to 2M rows get exact statistics, larger ones one scan with percentiles from a block sample. Float fill values (\|x\| ≥ 1e30, e.g. -9e33) count as missing | false |
 | DATA_QUALITY_LLM_PROVIDER | LLM provider for data quality detection (`scayle` or `bedrock`) | scayle |
@@ -118,55 +118,22 @@ Environment variables can be used to override configuration values. The followin
 
 ## Authentication
 
-The Dataset Profiler service supports token-based authentication for all API endpoints. Authentication can be enabled or disabled using the `ENABLE_AUTH` environment variable.
-
-When authentication is enabled, all API requests must include a valid JWT token in the Authorization header using the Bearer scheme:
+With `ENABLE_AUTH` on (the default), every `/profiler` request must carry a Keycloak access token:
 
 ```
 Authorization: Bearer <token>
 ```
 
-The token is expected to be a JWT with the following claims:
-- `client_id`: Must be set to 'airflow' for authentication to succeed
+The token is verified against the realm in `OIDC_ISSUER_URL` (signature, issuer, expiry), must carry the audience `OIDC_AUDIENCE` (`dataset-profiler` in the deploy repos) and one of the realm roles in `PROFILER_ALLOWED_ROLES` (`dg_admin`, `dg_system`, `dg_dataset-curator`). The claims that matter, from the Airflow client's token on dev:
 
-Example token payload:
 ```json
 {
-  "exp": 1762422572,
-  "iat": 1762422272,
-  "jti": "trrtcc:208939ba-d97e-4271-af20-d7c3310456b2",
   "iss": "https://datagems-dev.scayle.es/oauth/realms/dev",
-  "aud": "account",
-  "sub": "a35281e0-641e-41d9-b3ee-b94bf11d866f",
-  "typ": "Bearer",
+  "aud": ["dataset-profiler", "..."],
   "azp": "airflow",
-  "acr": "1",
-  "allowed-origins": [
-    "http://localhost:8088"
-  ],
-  "realm_access": {
-    "roles": [
-      "default-roles-dev",
-      "offline_access",
-      "uma_authorization"
-    ]
-  },
-  "resource_access": {
-    "account": {
-      "roles": [
-        "manage-account",
-        "manage-account-links",
-        "view-profile"
-      ]
-    }
-  },
-  "scope": "profile email",
-  "clientHost": "172.16.59.4",
-  "email_verified": false,
-  "preferred_username": "service-account-airflow",
-  "clientAddress": "172.16.59.4",
-  "client_id": "airflow"
+  "realm_access": {"roles": ["default-roles-dev", "dg_system", "offline_access", "uma_authorization"]},
+  "scope": "datagems"
 }
 ```
 
-When authentication is disabled (`ENABLE_AUTH=false`), API endpoints can be accessed without providing a token.
+See [Security](security.md#authentication) for the error codes. With `ENABLE_AUTH=false`, for local runs only, the endpoints accept any request, with or without a token.

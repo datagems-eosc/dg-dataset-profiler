@@ -47,8 +47,9 @@ config drift.
 All knobs live in [`config.py`](config.py):
 
 - `BASE_URL` / `PROFILER_API_URL` — API location
-- `AUTH_TOKEN` / `PROFILER_API_TOKEN` — bearer token (any value works when
-  `ENABLE_AUTH=false`; the endpoints still require the header to be present)
+- `AUTH_TOKEN` / `PROFILER_API_TOKEN` — bearer token (ignored when
+  `ENABLE_AUTH=false`; with `ENABLE_AUTH=true` a real Keycloak token with a
+  privileged realm role)
 - `DATASETS` — the datasets profiled and their expected files / record sets /
   fields
 

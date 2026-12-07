@@ -16,14 +16,12 @@
 # Base URL of the running API (docker-compose-dev.yml maps api -> host port 8000).
 API_URL="${PROFILER_API_URL:-http://localhost:8000}"
 
-# Every endpoint depends on HTTPBearer, so a token must be sent even when
-# ENABLE_AUTH=false (in which case its value is never looked at).
+# With ENABLE_AUTH=false, as in .env.example, any value (or none) is accepted,
+# so the default below is never looked at.
 #
-# With ENABLE_AUTH=true the API decodes the JWT *without verifying the
-# signature* and only requires `client_id == "airflow"` (see routes/auth.py), so
-# the default below is a well-formed unsigned-payload JWT carrying exactly that.
-# It works in both modes; a plain string like "test-token" would 401 under
-# ENABLE_AUTH=true ("Not enough segments").
+# With ENABLE_AUTH=true the API verifies the token against Keycloak and needs a
+# privileged realm role (see routes/auth.py): set PROFILER_API_TOKEN to a real
+# access token of the API's realm. The default, an unsigned JWT, is refused (401).
 DEFAULT_API_TOKEN="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJjbGllbnRfaWQiOiJhaXJmbG93Iiwic3ViIjoicHJvZmlsZXItYXBpLXRlc3RzIn0.c2lnbmF0dXJl"
 API_TOKEN="${PROFILER_API_TOKEN:-$DEFAULT_API_TOKEN}"
 
@@ -450,9 +448,9 @@ assert_local_dataset_path() {
 diagnose_submit_failure() {
     case "$HTTP_STATUS" in
         401|403)
-            warn "Authentication rejected. The API runs with ENABLE_AUTH=true and wants a JWT"
-            warn "whose payload has client_id=\"airflow\" (the signature is not verified)."
-            warn "Either unset ENABLE_AUTH or pass a suitable PROFILER_API_TOKEN."
+            warn "Authentication rejected. The API runs with ENABLE_AUTH=true and wants a real"
+            warn "Keycloak token with audience dataset-profiler and a role dg_admin, dg_system"
+            warn "or dg_dataset-curator. Set ENABLE_AUTH=false in .env, or pass PROFILER_API_TOKEN."
             ;;
         422)
             warn "The API rejected the request body. Re-check the specification mapping in"

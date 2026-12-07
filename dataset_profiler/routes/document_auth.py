@@ -10,9 +10,10 @@ addressed to this service, and this module:
 * requires the configured issuer and audience and an unexpired token,
 * requires one of the allowed realm roles, or a privileged one.
 
-This is separate from ``auth.py`` (Airflow's calls to /profiler), which is left
-as it is. It has its own switch, DOCUMENTS_AUTH_ENABLED, on by default, so that
-turning ENABLE_AUTH off for the profiler never opens these endpoints.
+``auth.py`` checks Airflow's calls to /profiler with the same ``verified_claims``
+but accepts only privileged roles. These endpoints have their own switch,
+DOCUMENTS_AUTH_ENABLED, on by default, so that turning ENABLE_AUTH off for the
+profiler never opens them.
 """
 
 import os

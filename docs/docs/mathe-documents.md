@@ -152,7 +152,7 @@ As for the other DataGEMS services behind the Gateway, the token is the one the 
 3. requires one of the realm roles in `DOCUMENTS_ALLOWED_ROLES` (`user`, `dg_user`, `dg_system`), or a privileged one (`dg_admin`, `dg_system`, `dg_dataset-curator`);
 4. forwards the token to MoMa, which checks the caller's grant on the dataset.
 
-This is independent of the `/profiler` endpoints' authentication (`ENABLE_AUTH`, Airflow's `client_id`), which is unchanged. The document endpoints have their own switch, `DOCUMENTS_AUTH_ENABLED`, **on by default**: turning `ENABLE_AUTH` off never opens them.
+The `/profiler` endpoints verify tokens the same way but accept only privileged roles, behind `ENABLE_AUTH`. The document endpoints have their own switch, `DOCUMENTS_AUTH_ENABLED`, **on by default**: turning `ENABLE_AUTH` off never opens them.
 
 !!! note "Set up by others"
     Keycloak's `datagems` client scope must add the audience `dataset-profiler-api` (CITE). DMM must route the convert operator to `/documents/convert4ap` (UNIVR).

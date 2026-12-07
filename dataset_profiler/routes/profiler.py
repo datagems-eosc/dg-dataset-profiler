@@ -10,7 +10,7 @@ from dataset_profiler.job_manager import ray_client
 from dataset_profiler.job_manager.profile_job import profile_job, endpoint_specification_to_dataset
 from dataset_profiler.schemas.specification import ProfilingRequest
 from dataset_profiler.configs.config_logging import logger
-from dataset_profiler.routes.auth import validate_token, get_token_if_enabled
+from dataset_profiler.routes.auth import validate_token
 from dataset_profiler.errors import ServiceError
 
 
