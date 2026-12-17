@@ -1,6 +1,18 @@
 # Changelog
 
-## v1.1.0 (unreleased)
+## Unreleased
+
+### Changed: `convert4ap` takes the AP Generator's AP, and fails per file
+
+The document conversion operator now reads the Analytical Pattern the AP Generator builds, as agreed in [dg-feature-tracking#1](https://github.com/datagems-eosc/dg-feature-tracking/issues/1). in-dataset-discovery's `/keywordMatching4ap` reads the same shape.
+
+- **One Markdown node for all files.** The operator fills the single `ResultType` it points to with `output`, named `markdown`, that the AP Generator creates between it and the next operator. Its `value` is a list with one entry per file, in request order: `{fileObjectId, markdown, pages, model, fallbackPages, sha256}`, or `{fileObjectId, error, sha256?}`. One `ResultType` per file, with a `fileObjectId` property, is no longer read: such an AP gets 422.
+- **The request body is the plan, `{ap, state}`.** `mode`, `fileObjectIds` and `datasetId` are read from `state[<operator id>].inputs` first, and else from the AP as before: the operator's `mode`, the `cr:FileObject` nodes linked by `input` (now in either direction), and the `sc:Dataset` distributing them. `state` comes back unchanged.
+- **A file that cannot be converted no longer fails the request.** A file that is not a PDF (`NOT_A_PDF`), cannot be opened (`PDF_UNREADABLE`) or has too many pages (`PDF_TOO_MANY_PAGES`) gets an `error` on its entry, like a file the vision model could not transcribe, and the other files are converted. This holds for `/documents/convert` too, where `sha256` is then `null` for a file that was not read. Such a file is still looked up, and its dataset and the caller's grant checked: a file outside the dataset, unknown, or without the grant still fails the request.
+
+The OpenAPI file in the docs is regenerated with the new example.
+
+## v1.1.0
 
 ### Added: `POST /profiler/update_metadata/{dataset_id}`
 

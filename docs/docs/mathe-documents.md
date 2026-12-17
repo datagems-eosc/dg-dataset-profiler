@@ -1,6 +1,6 @@
 # MathE Document Endpoints
 
-These endpoints convert PDF teaching documents of a DataGEMS dataset to Markdown, for the MathE keywords flow. They are separate from dataset profiling: they convert the files they are asked for, and they may use heavier models than the profiling pipeline.
+These endpoints convert PDF documents of a DataGEMS dataset to Markdown, for the document keywords flow ([dg-feature-tracking#1](https://github.com/datagems-eosc/dg-feature-tracking/issues/1)). MathE is its first pilot, but nothing in them is specific to MathE. They are separate from dataset profiling: they convert the files they are asked for, and they may use heavier models than the profiling pipeline.
 
 | Endpoint | Does |
 |---|---|
@@ -13,20 +13,23 @@ The keywords themselves come from in-dataset-discovery's keyword matching, which
 
 ```mermaid
 sequenceDiagram
-    participant M as MathE backend
+    participant M as Caller (e.g. MathE backend)
     participant G as Gateway
+    participant N as AP Generator
     participant D as DMM (Task Orchestrator)
     participant P as dataset-profiler
     participant Mo as MoMa
     participant I as in-dataset-discovery
-    M->>G: POST /api/pilot/mathe/documents/keywords
-    G->>D: POST AP (exchanged token, scope datagems)
-    D->>P: POST /documents/convert4ap (AP)
+    M->>G: POST /api/search/document/keywords
+    G->>N: POST /plan
+    N-->>G: {ap, state}
+    G->>D: POST {ap, state}, files and candidates in state (exchanged token, scope datagems)
+    D->>P: POST /documents/convert4ap {ap, state}
     P->>Mo: GET /api/nodes/{fileObjectId} with the caller's token
     Mo-->>P: contentUrl, encodingFormat, sha256
-    P-->>D: AP + Markdown per file
-    D->>I: POST /keywordMatching4ap (AP)
-    I-->>D: AP + ranked keywords per file
+    P-->>D: {ap, state}, Markdown node filled
+    D->>I: POST /keywordMatching4ap {ap, state}
+    I-->>D: {ap, state}, keywords node filled
     D-->>G: AP
     G-->>M: keywords per file
 ```
@@ -35,44 +38,60 @@ One request, one response: there is nothing to poll. Each file is converted in i
 
 ## The Analytical Pattern
 
-The Gateway builds the AP. The profiler reads only its `Document_Convert_Operator` node and the nodes that operator points to:
+The AP Generator builds the AP. The request body is its plan, `{ap, state}`: the AP, and the values of the operators' instantiation-time inputs. The profiler reads only the `Document_Convert_Operator` node, the nodes linked to it, and its entry in `state`:
 
 ```text
-Analytical_Pattern --consist_of--> Document_Convert_Operator {mode}
-Document_Convert_Operator --input-->  cr:FileObject (id only)
-Document_Convert_Operator --output--> ResultType {name: "markdown", fileObjectId}
-optional: sc:Dataset --distribution--> cr:FileObject
+Analytical_Pattern --consist_of--> Document_Convert_Operator {mode, inputs, outputs}
+Document_Convert_Operator --output--> ResultType {name: "markdown"} --input--> Keyword_Matching_Operator
+the files:   state[<operator id>].inputs.fileObjectIds, datasetId
+        or:  Document_Convert_Operator --input-- cr:FileObject (id only)
+             optional: sc:Dataset --distribution--> cr:FileObject
 ```
 
-- **Reads:** the operator's `mode`, `quality` (default) or `fast`; the ids of its `input` `cr:FileObject` nodes. Any other property of a FileObject node in the AP, a `contentUrl` included, is ignored: the file is the one MoMa names.
-- **Dataset:** when the AP has an `sc:Dataset` node (the one distributing the files, or its only one), every file must belong to that dataset.
-- **Writes:** on the Markdown `ResultType` node of each file, the `output` of the operator with properties `name: "markdown"` and `fileObjectId`:
+| Input | From `state[<operator id>].inputs` | Else, from the AP |
+|---|---|---|
+| `mode`, `quality` (default) or `fast` | `mode` | the operator's `mode` property |
+| The files | `fileObjectIds` | the `cr:FileObject` nodes linked to the operator by `input`, in either direction |
+| The dataset (optional) | `datasetId` | the `sc:Dataset` distributing the files, or the AP's only one |
 
-| Property | Holds |
+- **Files:** only their ids are used. Any property of a FileObject node in the AP, a `contentUrl` included, is ignored: the file is the one MoMa names. A repeated id is converted once.
+- **Dataset:** when it is known, every file must belong to it.
+- **Writes:** one node, the `ResultType` the operator points to with `output` and named `markdown` (or unnamed). The AP Generator creates it when it chains the operator to the next one. Its `value` becomes a list, one entry per file, in request order:
+
+| Entry field | Holds |
 |---|---|
-| `value` | The Markdown |
+| `fileObjectId` | The file |
+| `markdown` | The Markdown; absent when `error` is set |
 | `pages` | Number of pages |
 | `model` | The vision model, or `""` in `fast` mode |
 | `fallbackPages` | Pages that kept the PDF's text layer after the vision model failed on them |
-| `sha256` | Hash of the file's content |
-| `error` | Only when that file's conversion failed: why |
+| `sha256` | Hash of the file's content; absent when the file was not read (not a PDF) |
+| `error` | Only when that file could not be converted: why |
 
-Every other node, edge and property is returned exactly as sent, because DMM passes the AP on to in-dataset-discovery. Property names are camelCase, as ap-schemas' `ap-common.schema.json` requires.
+Every other node, edge and property, and `state`, is returned exactly as sent, because DMM passes them on to in-dataset-discovery. Property names are camelCase, as ap-schemas' `ap-common.schema.json` requires.
 
-A Markdown node, filled:
+The Markdown node, filled:
 
 ```json
 {
   "id": "e7a4c1b9-3d6f-4e2a-9b5c-1f8d0e6a7b14",
-  "labels": ["ResultType"],
+  "labels": ["ResultType", "array"],
   "properties": {
     "name": "markdown",
-    "fileObjectId": "5b2d8f17-9c4e-4a63-8d1b-7e0f2a6c9d13",
-    "value": "## Worked example 1:\n\nWithout using a calculator, simplify the following:\n\n$$2\\log_{10}(3) + \\log_{10}(16) - 2\\log_{10}\\left(\\frac{6}{5}\\right)$$\n...",
-    "pages": 5,
-    "model": "glm-5.3-flash",
-    "fallbackPages": [],
-    "sha256": "cc075a49a8b3a6dbc270b70a7970951d62a9cecbbe36bbf7bc098a4f1b23ba0f"
+    "value": [
+      {
+        "fileObjectId": "5b2d8f17-9c4e-4a63-8d1b-7e0f2a6c9d13",
+        "markdown": "## Worked example 1:\n\nWithout using a calculator, simplify the following:\n\n$$2\\log_{10}(3) + \\log_{10}(16) - 2\\log_{10}\\left(\\frac{6}{5}\\right)$$\n...",
+        "pages": 5,
+        "model": "glm-5.3-flash",
+        "fallbackPages": [],
+        "sha256": "cc075a49a8b3a6dbc270b70a7970951d62a9cecbbe36bbf7bc098a4f1b23ba0f"
+      },
+      {
+        "fileObjectId": "1c576f23-bfab-4c53-aa8e-645063ed93bb",
+        "error": "FileObject 1c576f23-bfab-4c53-aa8e-645063ed93bb is not a PDF (encodingFormat 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'); only PDFs are converted"
+      }
+    ]
   }
 }
 ```
@@ -87,7 +106,7 @@ The full request example is in the [OpenAPI](openapi.md) page.
 {"fileObjectIds": ["5b2d8f17-9c4e-4a63-8d1b-7e0f2a6c9d13"], "mode": "quality", "datasetId": "0c9b7e65-2f3a-4d18-b6e4-9a1c5d7e8f12"}
 ```
 
-`datasetId` is optional. The answer lists the files in request order:
+`datasetId` is optional. The answer lists the files in request order, with the same per-file errors as `convert4ap` (`markdown` and `sha256` are then `null`):
 
 ```json
 {"files": [{"fileObjectId": "5b2d8f17-9c4e-4a63-8d1b-7e0f2a6c9d13", "markdown": "## Worked example 1: ...", "pages": 5,
@@ -99,10 +118,10 @@ The full request example is in the [OpenAPI](openapi.md) page.
 The FileObject id is turned into a file here, for now. A generic "FileObject to path" AP operator is planned and will replace this step.
 
 1. The node is read from MoMa, `GET {MOMA_API_URL}/api/nodes/{fileObjectId}`, **with the caller's token**. MoMa answers only if the caller holds `dg_ds-browse` on the file's dataset, and answers 404 otherwise.
-2. The node must be a `cr:FileObject` with `encodingFormat` `application/pdf` and a `.pdf` `contentUrl`. Only PDFs are converted.
+2. The node must be a `cr:FileObject` with a `contentUrl`. Only PDFs are converted: a FileObject whose `encodingFormat` is not `application/pdf`, or whose `contentUrl` does not end in `.pdf`, gets an error on that file. It is still located, and its dataset and the caller's grant checked, like any other file.
 3. `contentUrl` is mapped to the dataset storage: `s3://X` is `/s3/X`, as for the Gateway, and a mounted path (`/s3/dataset/...`), as older profiles store it, is taken as it is. Symlinks are resolved, and the file must lie under `DATA_ROOT_PATH` (`/s3/dataset/`) and, when the dataset is known, in that dataset's folder.
 4. The caller's grant on the file's dataset (its folder under `DATA_ROOT_PATH`) is checked, before the file is opened. See [Dataset grants](#dataset-grants).
-5. The PDF must open and have at most `DOCUMENT_MAX_PAGES` (300) pages.
+5. The PDF must open and have at most `DOCUMENT_MAX_PAGES` (300) pages, or that file gets an error.
 
 ## Modes
 
@@ -132,17 +151,17 @@ Conversions are kept in Redis for `DOCUMENT_CACHE_TTL_SECONDS` (30 days), keyed 
 
 | Status | When |
 |---|---|
-| `200` | Converted. A file whose conversion failed carries `error`; the others are filled |
-| `400` | A FileObject is not a PDF, cannot be opened, has too many pages, or lies outside the dataset storage or the AP's dataset |
+| `200` | Converted. A file that is not a PDF, cannot be opened, has too many pages, or that the vision model could not transcribe at all carries `error`; the others are filled |
+| `400` | A node is not a FileObject, or a file lies outside the dataset storage or the given dataset |
 | `401` | Missing, malformed, expired or wrongly signed token; wrong issuer or audience |
 | `403` | Token without an allowed role, caller without the dataset grant (`DATASET_GRANT_REQUIRED`), or MoMa refused access |
 | `404` | A FileObject is unknown or not visible to the caller, or its file is missing on storage |
-| `422` | Malformed request or AP (no `Document_Convert_Operator`, no input FileObject, a FileObject without its Markdown node, unknown `mode`, several datasets), or more than `DOCUMENT_MAX_FILES` (20) files |
+| `422` | Malformed request or AP (no single `Document_Convert_Operator`, no files, no `markdown` output node or several, unknown `mode`, several datasets), or more than `DOCUMENT_MAX_FILES` (20) files |
 | `424` | MoMa or the Gateway (grant check) unreachable or failing |
 | `503` | Ray, the identity provider or the dataset storage unavailable, or `OIDC_ISSUER_URL` / `MOMA_API_URL` / `GATEWAY_API_URL` not set |
 | `504` | `DOCUMENT_REQUEST_TIMEOUT_SECONDS` exceeded; the conversion goes on and fills the cache |
 
-The first failing FileObject, in request order, gives the error, and its id is in the message and in `context.fileObjectId`. Every error body is a DataGEMS error object with a stable `code` (e.g. `NOT_A_PDF`, `FILE_OBJECT_NOT_FOUND`, `MOMA_ERROR`), and MoMa's own error is forwarded in `causes`. See [Status & Error Codes](error-codes.md#document-conversion-documents) for every code.
+The first failing FileObject, in request order, gives the error, and its id is in the message and in `context.fileObjectId`. Every error body is a DataGEMS error object with a stable `code` (e.g. `FILE_NOT_IN_DATASET`, `FILE_OBJECT_NOT_FOUND`, `MOMA_ERROR`), and MoMa's own error is forwarded in `causes`. See [Status & Error Codes](error-codes.md#document-conversion-documents) for every code.
 
 ## Authentication
 

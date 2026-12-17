@@ -27,9 +27,10 @@ from pydantic import BaseModel, Field
 from dataset_profiler.configs.config_logging import logger
 from dataset_profiler.document_processing.ap_payload import (
     APError,
+    converted_entry,
+    error_entry,
     parse_convert_ap,
-    write_error,
-    write_result,
+    write_entries,
 )
 from dataset_profiler.document_processing.dataset_grants import (
     convert4ap_grant,
@@ -69,7 +70,8 @@ def max_files() -> int:
 @dataclass
 class FileOutcome:
     file_object_id: str
-    sha256: str
+    # None when the file was not read (not a PDF).
+    sha256: Optional[str]
     result: Optional[ConvertResult] = None
     error: Optional[str] = None
 
@@ -111,9 +113,16 @@ async def convert_file_objects(file_object_ids: List[str], mode: ConversionMode,
                                dataset_id: Optional[str], token: Optional[str],
                                correlation_id: Optional[str], deadline: float,
                                claims: Optional[Dict[str, Any]], grant: str) -> List[FileOutcome]:
-    """Convert the FileObjects' PDFs, from the cache when possible. Raises ServiceError."""
+    """Convert the FileObjects' PDFs, from the cache when possible.
+
+    A file that cannot be converted (not a PDF, unreadable, too many pages, or
+    the vision model failed on every page) gets its error in its outcome; every
+    other problem raises ServiceError for the whole request.
+    """
     dataset_id = check_dataset_id(dataset_id)
-    files = await _resolve(file_object_ids, token, dataset_id, correlation_id, claims, grant)
+    resolved = await _resolve(file_object_ids, token, dataset_id, correlation_id, claims, grant)
+    file_errors = {f.file_object_id: f for f in resolved if f.error is not None}
+    files = [f for f in resolved if f.error is None]
 
     keys = [cache_key(f.sha256, mode) for f in files]
     distinct = list(dict.fromkeys(keys))
@@ -150,9 +159,13 @@ async def convert_file_objects(file_object_ids: List[str], mode: ConversionMode,
             else:
                 errors[key] = answer.get("error") or CONVERSION_FAILED
 
-    return [FileOutcome(file_object_id=f.file_object_id, sha256=f.sha256,
-                        result=results.get(k), error=errors.get(k))
-            for k, f in zip(keys, files)]
+    outcomes = {f.file_object_id: FileOutcome(file_object_id=f.file_object_id, sha256=f.sha256,
+                                              result=results.get(k), error=errors.get(k))
+                for k, f in zip(keys, files)}
+    for file_object_id, f in file_errors.items():
+        outcomes[file_object_id] = FileOutcome(file_object_id=file_object_id, sha256=f.sha256,
+                                               error=f.error.message)
+    return [outcomes[f.file_object_id] for f in resolved]
 
 
 def _check_file_count(count: int) -> None:
@@ -174,33 +187,53 @@ AP_EXAMPLE = {
     "ap": {
         "nodes": [
             {"id": "6f1c2a4e-0b7d-4c1e-9a52-3d1f0e8b7a10", "labels": ["Analytical_Pattern"],
-             "properties": {"name": "MathE document keywords"}},
+             "properties": {"name": "Document keywords"}},
             {"id": "a3e5d9c2-71f4-4b8e-8c0a-5e2b9d4f6c11",
              "labels": ["Document_Convert_Operator", "Operator"],
-             "properties": {"name": "Convert to Markdown", "mode": "quality"}},
-            {"id": "0c9b7e65-2f3a-4d18-b6e4-9a1c5d7e8f12", "labels": ["sc:Dataset"]},
-            {"id": "5b2d8f17-9c4e-4a63-8d1b-7e0f2a6c9d13", "labels": ["cr:FileObject"]},
-            {"id": "e7a4c1b9-3d6f-4e2a-9b5c-1f8d0e6a7b14", "labels": ["ResultType"],
-             "properties": {"name": "markdown",
-                            "fileObjectId": "5b2d8f17-9c4e-4a63-8d1b-7e0f2a6c9d13"}},
+             "properties": {"name": "Convert to Markdown", "mode": "quality",
+                            "inputs": [{"name": "fileObjectIds", "type": "array",
+                                        "wiring": "parameter"},
+                                       {"name": "datasetId", "type": "string",
+                                        "wiring": "parameter"}],
+                            "outputs": [{"name": "markdown", "type": "array"}]}},
+            {"id": "b1c2d3e4-f5a6-4b7c-8d9e-0f1a2b3c4d5e",
+             "labels": ["Keyword_Matching_Operator", "Operator"],
+             "properties": {"name": "Keyword matching", "method": "hybrid"}},
+            {"id": "e7a4c1b9-3d6f-4e2a-9b5c-1f8d0e6a7b14", "labels": ["ResultType", "array"],
+             "properties": {"name": "markdown"}},
         ],
         "edges": [
             {"from": "6f1c2a4e-0b7d-4c1e-9a52-3d1f0e8b7a10",
              "to": "a3e5d9c2-71f4-4b8e-8c0a-5e2b9d4f6c11", "labels": ["consist_of"]},
-            {"from": "0c9b7e65-2f3a-4d18-b6e4-9a1c5d7e8f12",
-             "to": "5b2d8f17-9c4e-4a63-8d1b-7e0f2a6c9d13", "labels": ["distribution"]},
-            {"from": "a3e5d9c2-71f4-4b8e-8c0a-5e2b9d4f6c11",
-             "to": "5b2d8f17-9c4e-4a63-8d1b-7e0f2a6c9d13", "labels": ["input"]},
+            {"from": "6f1c2a4e-0b7d-4c1e-9a52-3d1f0e8b7a10",
+             "to": "b1c2d3e4-f5a6-4b7c-8d9e-0f1a2b3c4d5e", "labels": ["consist_of"]},
+            {"from": "b1c2d3e4-f5a6-4b7c-8d9e-0f1a2b3c4d5e",
+             "to": "a3e5d9c2-71f4-4b8e-8c0a-5e2b9d4f6c11", "labels": ["follows"]},
             {"from": "a3e5d9c2-71f4-4b8e-8c0a-5e2b9d4f6c11",
              "to": "e7a4c1b9-3d6f-4e2a-9b5c-1f8d0e6a7b14", "labels": ["output"]},
+            {"from": "e7a4c1b9-3d6f-4e2a-9b5c-1f8d0e6a7b14",
+             "to": "b1c2d3e4-f5a6-4b7c-8d9e-0f1a2b3c4d5e", "labels": ["input"]},
         ],
-    }
+    },
+    "state": {
+        "a3e5d9c2-71f4-4b8e-8c0a-5e2b9d4f6c11": {"inputs": {
+            "fileObjectIds": ["5b2d8f17-9c4e-4a63-8d1b-7e0f2a6c9d13"],
+            "datasetId": "0c9b7e65-2f3a-4d18-b6e4-9a1c5d7e8f12"}},
+        "b1c2d3e4-f5a6-4b7c-8d9e-0f1a2b3c4d5e": {"inputs": {
+            "candidates": ["Integration", "Partial fractions"], "k": 10}},
+    },
 }
 
 ERRORS = """
 ## Errors
-* **400**: a FileObject is not a PDF, cannot be opened, has more than
-  DOCUMENT_MAX_PAGES pages, or lies outside the dataset storage or the named dataset
+A file that cannot be converted does not fail the request: it gets an `error`
+on that file only, and the other files are converted. That is a file that is
+not a PDF (NOT_A_PDF), cannot be opened (PDF_UNREADABLE), has more than
+DOCUMENT_MAX_PAGES pages (PDF_TOO_MANY_PAGES), or that the vision model could
+not transcribe at all. Everything else fails the request:
+
+* **400**: a node is not a FileObject, or a file lies outside the dataset
+  storage or the named dataset
 * **401** / **403**: missing or invalid token, missing role, missing grant on
   a file's dataset (DATASET_GRANT_REQUIRED), or MoMa refused access
 * **404**: a FileObject is unknown or not visible to the caller, or its file is
@@ -215,33 +248,39 @@ Errors are DataGEMS error objects (`source`, `code`, `visibility`, `message`,
 `context`, `correlationId`, `causes`); MoMa's own error is in `causes`. The
 codes are listed under Status & Error Codes in the documentation.
 
-The first failing FileObject, in request order, gives the error. A conversion
-that fails on the vision model's side (every page failed) does not fail the
-request: it is reported on that file only.
+The first failing FileObject, in request order, gives the error.
 """
 
 
 CONVERT4AP_DESCRIPTION = """
-The document conversion operator of an Analytical Pattern.
+The document conversion operator of an Analytical Pattern, as the AP Generator
+builds it: the body is the plan, `{ap, state}`.
 
-Reads the `Document_Convert_Operator` node, its `mode` ("quality", the
-default, or "fast") and the `cr:FileObject` nodes it takes as `input` (only
-their ids are used). Fills the Markdown `ResultType` node of each file,
-the operator's `output` with properties `name` "markdown" and
-`fileObjectId`:
+Reads the `Document_Convert_Operator` node. Its inputs come from
+`state[<operator id>].inputs` first, else from the AP:
 
-* `value`: the Markdown; `pages`; `model`; `fallbackPages` (pages that kept
-  the PDF's text layer after the vision model failed on them); `sha256` of
-  the file;
-* or `error`, when that file's conversion failed.
+* `mode`: "quality" (the default) or "fast"; else the operator's `mode` property;
+* `fileObjectIds`: the files to convert; else the ids of the `cr:FileObject`
+  nodes linked to the operator by `input`;
+* `datasetId`: optional, the files must then belong to it; else the
+  `sc:Dataset` node distributing the files, or the AP's only one.
+
+Fills the Markdown `ResultType` node, the operator's `output` with property
+`name` "markdown", which the AP Generator creates between this operator and
+the next one. Its `value` becomes a list with one entry per file, in request
+order:
+
+* `{fileObjectId, markdown, pages, model, fallbackPages, sha256}`:
+  `fallbackPages` lists the pages that kept the PDF's text layer after the
+  vision model failed on them;
+* or `{fileObjectId, error, sha256}`, when that file could not be converted
+  (`sha256` is left out when the file was not read).
 
 The caller needs `dg_ds-search` on the dataset of every file (keyword
 matching searches the content; the user does not get the document), unless
 it holds `dg_admin`, `dg_system` or `dg_dataset-curator`.
 
-Every other node, edge and property is returned unchanged. When the AP has
-an `sc:Dataset` node (the one distributing the files, or its only one), the
-files must belong to that dataset.
+Every other node, edge and property, and `state`, is returned unchanged.
 """ + ERRORS
 
 
@@ -264,12 +303,11 @@ async def convert4ap(
     outcomes = await convert_file_objects(
         ap.file_object_ids, ap.mode, ap.dataset_id, token,
         correlation_id(request), started + request_timeout_seconds(), claims, convert4ap_grant())
-    for outcome in outcomes:
-        node = ap.outputs[outcome.file_object_id]
-        if outcome.result is not None:
-            write_result(node, outcome.result, outcome.sha256)
-        else:
-            write_error(node, outcome.error or CONVERSION_FAILED, outcome.sha256)
+    write_entries(ap.output, [
+        converted_entry(o.file_object_id, o.result, o.sha256) if o.result is not None
+        else error_entry(o.file_object_id, o.error or CONVERSION_FAILED, o.sha256)
+        for o in outcomes
+    ])
     _log_outcomes("convert4ap", ap.mode, outcomes, claims, started)
     return JSONResponse(payload)
 
@@ -306,15 +344,15 @@ class ConvertedFile(BaseModel):
     * **pages**: number of pages
     * **model**: the vision model, or "" in fast mode
     * **fallbackPages**: pages that kept the PDF's text layer after the vision model failed on them
-    * **sha256**: of the file's content
-    * **error**: why the conversion failed, or null
+    * **sha256**: of the file's content, or null when the file was not read (not a PDF)
+    * **error**: why the file could not be converted, or null
     """
     fileObjectId: str
     markdown: Optional[str] = None
     pages: Optional[int] = None
     model: Optional[str] = None
     fallbackPages: List[int] = Field(default_factory=list)
-    sha256: str
+    sha256: Optional[str] = None
     error: Optional[str] = None
 
 

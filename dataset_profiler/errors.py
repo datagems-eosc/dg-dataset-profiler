@@ -119,8 +119,9 @@ CODES: Dict[str, ErrorSpec] = {s.code: s for s in [
           "Ask the dataset's owner for the grant."),
     _spec("NOT_A_FILE_OBJECT", 400, "user", "The id names a node that is not a `cr:FileObject`.",
           "Send the id of a FileObject."),
-    _spec("NOT_A_PDF", 400, "user", "The FileObject is not a PDF; only PDFs are converted.",
-          "Send PDF FileObjects only."),
+    _spec("NOT_A_PDF", 400, "user", "The FileObject is not a PDF; only PDFs are converted. "
+          "Reported on that file only: the request still succeeds.",
+          "Nothing, or send PDF FileObjects only."),
     _spec("FILE_NOT_ON_STORAGE", 400, "user",
           "The FileObject's `contentUrl` is not a file on the dataset storage, or lies outside it.",
           "Only files uploaded to a DataGEMS dataset can be converted."),
@@ -128,11 +129,11 @@ CODES: Dict[str, ErrorSpec] = {s.code: s for s in [
           "Name the dataset that holds the file, or leave the dataset out."),
     _spec("FILE_MISSING_ON_STORAGE", 404, "user", "The FileObject's file is missing on the dataset storage.",
           "Report it: the dataset's files are incomplete."),
-    _spec("PDF_UNREADABLE", 400, "user", "The PDF cannot be opened.",
-          "Check the file; it may be damaged or encrypted."),
+    _spec("PDF_UNREADABLE", 400, "user", "The PDF cannot be opened. Reported on that file only: "
+          "the request still succeeds.", "Check the file; it may be damaged or encrypted."),
     _spec("PDF_TOO_MANY_PAGES", 400, "user",
-          "The PDF has more pages than `DOCUMENT_MAX_PAGES`. `context` has `pages` and `maxPages`.",
-          "Split the document."),
+          "The PDF has more pages than `DOCUMENT_MAX_PAGES`. Reported on that file only: the "
+          "request still succeeds.", "Split the document."),
     _spec("CONVERSION_TIMEOUT", 504, "user",
           "The conversion takes longer than the request timeout. It goes on and fills the cache.",
           "Retry later: finished files are then served from the cache."),

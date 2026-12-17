@@ -236,47 +236,56 @@ def client(app):
     return TestClient(app)
 
 
-def make_ap(files=(FILE_A,), mode="quality", dataset=DATASET, file_properties=None):
-    """An AP as the Gateway builds it: convert, then keyword matching, one Markdown node per file."""
+MARKDOWN_NODE = "00000000-0000-4000-8000-000000000001"
+KEYWORDS_NODE = "00000000-0000-4000-9000-000000000001"
+
+
+def make_ap(files=(FILE_A,), mode="quality", dataset=DATASET, file_properties=None, state=None):
+    """An AP as the AP Generator builds it: convert, then keyword matching, wired through one
+    Markdown ResultType. The files are FileObject nodes linked by input, unless state is given."""
     nodes = [
-        {"id": AP_ID, "labels": ["Analytical_Pattern"], "properties": {"name": "MathE keywords"}},
+        {"id": AP_ID, "labels": ["Analytical_Pattern"], "properties": {"name": "Document keywords"}},
         {"id": OPERATOR, "labels": ["Document_Convert_Operator", "Operator"],
-         "properties": {"name": "Convert", "mode": mode, "startTime": "2026-11-26T10:00:00Z"}},
+         "properties": {"name": "Convert", "mode": mode, "startTime": "2026-11-26T10:00:00Z",
+                        "outputs": [{"name": "markdown", "type": "array"}]}},
         {"id": KEYWORDS_OPERATOR, "labels": ["Keyword_Matching_Operator", "Operator"],
-         "properties": {"k": 10, "method": "bm25", "candidates": ["integral", "λ"]}},
+         "properties": {"method": "hybrid"}},
+        {"id": MARKDOWN_NODE, "labels": ["ResultType", "array"], "properties": {"name": "markdown"}},
+        {"id": KEYWORDS_NODE, "labels": ["ResultType", "array"], "properties": {"name": "keywords"}},
     ]
     edges = [
         {"from": AP_ID, "to": OPERATOR, "labels": ["consist_of"]},
         {"from": AP_ID, "to": KEYWORDS_OPERATOR, "labels": ["consist_of"]},
-        {"from": OPERATOR, "to": KEYWORDS_OPERATOR, "labels": ["follows"]},
+        {"from": KEYWORDS_OPERATOR, "to": OPERATOR, "labels": ["follows"]},
+        {"from": OPERATOR, "to": MARKDOWN_NODE, "labels": ["output"],
+         "properties": {"mapping": {"to['markdown']": "from['outputs']['markdown']"}}},
+        {"from": MARKDOWN_NODE, "to": KEYWORDS_OPERATOR, "labels": ["input"],
+         "properties": {"mapping": {"to['inputs']['markdown']": "from['markdown']"}}},
+        {"from": KEYWORDS_OPERATOR, "to": KEYWORDS_NODE, "labels": ["output"]},
     ]
+    payload = {"ap": {"nodes": nodes, "edges": edges},
+               "state": {KEYWORDS_OPERATOR: {"inputs": {"candidates": ["integral", "λ"], "k": 10}}}}
+    if state is not None:
+        payload["state"][OPERATOR] = {"inputs": state}
+        return payload
     if dataset:
         nodes.append({"id": dataset, "labels": ["sc:Dataset"]})
-    for index, file_id in enumerate(files):
-        markdown_id = f"00000000-0000-4000-8000-00000000000{index}"
-        keywords_id = f"00000000-0000-4000-9000-00000000000{index}"
-        nodes += [
-            {"id": file_id, "labels": ["cr:FileObject"], "properties": dict(file_properties or {})},
-            {"id": markdown_id, "labels": ["ResultType"],
-             "properties": {"name": "markdown", "fileObjectId": file_id}},
-            {"id": keywords_id, "labels": ["ResultType"],
-             "properties": {"name": "keywords", "fileObjectId": file_id}},
-        ]
-        edges += [
-            {"from": OPERATOR, "to": file_id, "labels": ["input"]},
-            {"from": OPERATOR, "to": markdown_id, "labels": ["output"]},
-            {"from": KEYWORDS_OPERATOR, "to": markdown_id, "labels": ["input"]},
-            {"from": KEYWORDS_OPERATOR, "to": keywords_id, "labels": ["output"]},
-        ]
+    for file_id in files:
+        nodes.append({"id": file_id, "labels": ["cr:FileObject"],
+                      "properties": dict(file_properties or {})})
+        edges.append({"from": OPERATOR, "to": file_id, "labels": ["input"]})
         if dataset:
             edges.append({"from": dataset, "to": file_id, "labels": ["distribution"]})
-    return {"ap": {"nodes": nodes, "edges": edges}}
+    return payload
 
 
-def markdown_node(ap, file_id):
-    return next(n for n in ap["ap"]["nodes"]
-                if n.get("properties", {}).get("name") == "markdown"
-                and n["properties"].get("fileObjectId") == file_id)
+def markdown_node(ap):
+    return next(n for n in ap["ap"]["nodes"] if n["id"] == MARKDOWN_NODE)
+
+
+def entries(ap):
+    """The Markdown node's entries, by FileObject id."""
+    return {e["fileObjectId"]: e for e in markdown_node(ap)["properties"]["value"]}
 
 
 def post_ap(client, ap, **kwargs):
@@ -286,25 +295,25 @@ def post_ap(client, ap, **kwargs):
 
 # --- the AP round trip -----------------------------------------------------------------
 
-def test_markdown_nodes_are_filled_and_the_rest_is_unchanged(client):
+def test_the_markdown_node_is_filled_and_the_rest_is_unchanged(client):
     sent = make_ap(files=(FILE_A, FILE_B))
     response = post_ap(client, sent)
     assert response.status_code == 200
     returned = response.json()
 
-    for file_id, name in ((FILE_A, "129.pdf"), (FILE_B, "130.pdf")):
-        properties = markdown_node(returned, file_id)["properties"]
-        assert properties["value"] == f"# {name} Μαθηματικά"
-        assert properties["pages"] == 3
-        assert properties["model"] == "glm-5.3-flash"
-        assert properties["fallbackPages"] == []
-        assert len(properties["sha256"]) == 64
-        assert "error" not in properties
+    value = markdown_node(returned)["properties"]["value"]
+    assert [e["fileObjectId"] for e in value] == [FILE_A, FILE_B]      # request order
+    for entry, name in zip(value, ("129.pdf", "130.pdf")):
+        assert entry["markdown"] == f"# {name} Μαθηματικά"
+        assert entry["pages"] == 3
+        assert entry["model"] == "glm-5.3-flash"
+        assert entry["fallbackPages"] == []
+        assert len(entry["sha256"]) == 64
+        assert "error" not in entry
 
-    # Everything but the Markdown nodes' properties is returned exactly as sent.
+    # Everything but the Markdown node's value, state included, is returned exactly as sent.
     expected = copy.deepcopy(sent)
-    for file_id in (FILE_A, FILE_B):
-        markdown_node(expected, file_id)["properties"] = markdown_node(returned, file_id)["properties"]
+    markdown_node(expected)["properties"]["value"] = value
     assert returned == expected
     # Greek is sent as UTF-8, not as \u escapes.
     assert "Μαθηματικά".encode() in response.content
@@ -317,6 +326,44 @@ def test_mode_is_read_from_the_operator(client, ray):
     assert ray.submitted[1][1] == "quality"
 
 
+def test_the_inputs_are_read_from_state_first(client, ray, converted):
+    # As the AP Generator's /plan returns them: no FileObject or Dataset node in the AP.
+    sent = make_ap(state={"fileObjectIds": [FILE_B, FILE_A, FILE_B], "datasetId": DATASET,
+                          "mode": "fast"})
+    response = post_ap(client, sent)
+    assert response.status_code == 200
+    returned = response.json()
+    assert [e["fileObjectId"] for e in markdown_node(returned)["properties"]["value"]] == [FILE_B, FILE_A]
+    assert {s[1] for s in ray.submitted} == {"fast"}
+    assert returned["state"] == sent["state"]
+
+
+def test_the_dataset_in_state_restricts_the_files(client, moma):
+    moma.add_pdf(FILE_A, f"s3://dataset/{OTHER_DATASET}/secret.pdf")
+    response = post_ap(client, make_ap(state={"fileObjectIds": [FILE_A], "datasetId": DATASET}))
+    assert response.status_code == 400
+    assert response.json()["code"] == "FILE_NOT_IN_DATASET"
+
+
+def test_file_object_nodes_may_point_to_the_operator(client):
+    # The AP Generator's own direction for inputs: the input node --input--> the operator.
+    ap = make_ap()
+    for edge in ap["ap"]["edges"]:
+        if edge["from"] == OPERATOR and edge["to"] == FILE_A:
+            edge["from"], edge["to"] = FILE_A, OPERATOR
+    response = post_ap(client, ap)
+    assert response.status_code == 200
+    assert list(entries(response.json())) == [FILE_A]
+
+
+def test_an_unnamed_output_node_is_filled(client):
+    ap = make_ap()
+    del markdown_node(ap)["properties"]["name"]
+    returned = post_ap(client, ap).json()
+    assert markdown_node(returned)["properties"]["name"] == "markdown"
+    assert list(entries(returned)) == [FILE_A]
+
+
 def test_a_failed_file_is_reported_on_its_node_only(client, monkeypatch, converted):
     real = document_job.convert_document
 
@@ -327,10 +374,10 @@ def test_a_failed_file_is_reported_on_its_node_only(client, monkeypatch, convert
 
     monkeypatch.setattr(document_job, "convert_document", fail_on_130)
     returned = post_ap(client, make_ap(files=(FILE_A, FILE_B))).json()
-    assert markdown_node(returned, FILE_A)["properties"]["value"].startswith("# 129.pdf")
-    failed = markdown_node(returned, FILE_B)["properties"]
+    assert entries(returned)[FILE_A]["markdown"].startswith("# 129.pdf")
+    failed = entries(returned)[FILE_B]
     assert failed["error"] == "The vision model could not transcribe any page"
-    assert "value" not in failed
+    assert "markdown" not in failed and len(failed["sha256"]) == 64
 
 
 def test_internal_errors_are_not_leaked(client, monkeypatch):
@@ -338,8 +385,8 @@ def test_internal_errors_are_not_leaked(client, monkeypatch):
         raise KeyError("SCAYLE token 0xdeadbeef rejected")
 
     monkeypatch.setattr(document_job, "convert_document", crash)
-    properties = markdown_node(post_ap(client, make_ap()).json(), FILE_A)["properties"]
-    assert properties["error"] == "The document could not be converted"
+    entry = entries(post_ap(client, make_ap()).json())[FILE_A]
+    assert entry["error"] == "The document could not be converted"
 
 
 @pytest.mark.parametrize("change, message", [
@@ -350,6 +397,12 @@ def test_internal_errors_are_not_leaked(client, monkeypatch):
     (lambda ap: ap["ap"].update(edges=[e for e in ap["ap"]["edges"]
                                        if not (e["from"] == OPERATOR and e["labels"] == ["output"])]),
      "No Markdown ResultType output node"),
+    (lambda ap: ap["ap"]["nodes"].append({"id": "second", "labels": ["ResultType"],
+                                          "properties": {"name": "markdown"}}) or
+     ap["ap"]["edges"].append({"from": OPERATOR, "to": "second", "labels": ["output"]}),
+     "2 Markdown ResultType output nodes"),
+    (lambda ap: ap["state"].update({OPERATOR: {"inputs": {"fileObjectIds": FILE_A}}}),
+     "must be a list of ids"),
     (lambda ap: ap["ap"]["nodes"][1]["properties"].update(mode="turbo"), "Unknown mode"),
     (lambda ap: ap["ap"]["nodes"].append({"id": OTHER_DATASET, "labels": ["sc:Dataset"]}) or
      ap["ap"]["edges"].append({"from": OTHER_DATASET, "to": FILE_A, "labels": ["distribution"]}),
@@ -397,11 +450,32 @@ def test_a_content_url_in_the_ap_is_ignored(client, converted, storage):
     ("text/csv", f"s3://dataset/{DATASET}/129.pdf"),
     ("application/pdf", f"s3://dataset/{DATASET}/notes.csv"),
 ])
-def test_a_non_pdf_is_400(client, moma, encoding, url):
+def test_a_non_pdf_gets_an_error_and_the_other_files_are_converted(client, moma, converted,
+                                                                   encoding, url):
     moma.add_pdf(FILE_A, url, encoding=encoding)
+    response = post_ap(client, make_ap(files=(FILE_A, FILE_B)))
+    assert response.status_code == 200
+    value = markdown_node(response.json())["properties"]["value"]
+    assert [e["fileObjectId"] for e in value] == [FILE_A, FILE_B]
+    assert value[0] == {"fileObjectId": FILE_A,
+                        "error": f"FileObject {FILE_A} is not a PDF (encodingFormat {encoding!r}); "
+                                 f"only PDFs are converted"}
+    assert value[1]["markdown"] == "# 130.pdf Μαθηματικά"
+    assert [p.rsplit("/", 1)[-1] for p in converted] == ["130.pdf"]
+
+
+def test_a_non_pdf_of_another_dataset_still_fails_the_request(client, moma):
+    moma.add_pdf(FILE_A, f"s3://dataset/{OTHER_DATASET}/notes.docx",
+                 encoding="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
     response = post_ap(client, make_ap())
     assert response.status_code == 400
-    assert "not a PDF" in response.json()["detail"]
+    assert response.json()["code"] == "FILE_NOT_IN_DATASET"
+
+
+def test_a_non_pdf_needs_the_grant_like_any_file(client, gateway, moma):
+    moma.add_pdf(FILE_A, f"s3://dataset/{DATASET}/notes.docx", encoding="application/msword")
+    gateway.grants[DATASET] = {"dg_ds-browse"}
+    assert post_ap(client, make_ap()).status_code == 403
 
 
 def test_a_node_that_is_no_file_object_is_400(client, moma):
@@ -449,14 +523,20 @@ def test_missing_file_is_404(client, moma):
     assert post_ap(client, make_ap()).status_code == 404
 
 
-def test_unreadable_or_too_long_pdf_is_400(client, moma, monkeypatch):
+def test_unreadable_or_too_long_pdf_gets_an_error_on_the_file(client, moma, monkeypatch):
     moma.add_pdf(FILE_A, f"s3://dataset/{DATASET}/broken.pdf")
-    assert post_ap(client, make_ap()).status_code == 400
+    response = post_ap(client, make_ap(files=(FILE_A, FILE_B)))
+    assert response.status_code == 200
+    broken = entries(response.json())[FILE_A]
+    assert broken["error"] == f"The PDF of FileObject {FILE_A} cannot be opened"
+    assert len(broken["sha256"]) == 64
+    assert entries(response.json())[FILE_B]["markdown"]
+
     moma.add_pdf(FILE_A, f"s3://dataset/{DATASET}/129.pdf")
     monkeypatch.setenv("DOCUMENT_MAX_PAGES", "2")
     response = post_ap(client, make_ap())
-    assert response.status_code == 400
-    assert "3 pages" in response.json()["detail"]
+    assert response.status_code == 200
+    assert "3 pages" in entries(response.json())[FILE_A]["error"]
 
 
 def test_dataset_storage_not_configured_is_503(client, monkeypatch):
@@ -475,7 +555,7 @@ def test_a_second_request_is_served_from_the_cache(client, ray, redis):
 
     second = post_ap(client, make_ap()).json()
     assert len(ray.submitted) == 1
-    assert markdown_node(second, FILE_A) == markdown_node(first, FILE_A)
+    assert markdown_node(second) == markdown_node(first)
     # Another mode is another conversion.
     post_ap(client, make_ap(mode="fast"))
     assert len(ray.submitted) == 2
@@ -485,15 +565,14 @@ def test_the_same_content_is_converted_once(client, ray, moma):
     moma.add_pdf(FILE_B, f"s3://dataset/{DATASET}/129.pdf")
     returned = post_ap(client, make_ap(files=(FILE_A, FILE_B))).json()
     assert len(ray.submitted) == 1
-    assert (markdown_node(returned, FILE_A)["properties"]["value"]
-            == markdown_node(returned, FILE_B)["properties"]["value"])
+    assert entries(returned)[FILE_A]["markdown"] == entries(returned)[FILE_B]["markdown"]
 
 
 def test_degraded_or_failed_conversions_are_not_cached(client, monkeypatch, redis, ray):
     monkeypatch.setattr(document_job, "convert_document", lambda path, mode: ConvertResult(
         markdown="partly", pages=3, mode=mode, model="glm-5.3-flash", fallback_pages=[2]))
     returned = post_ap(client, make_ap()).json()
-    assert markdown_node(returned, FILE_A)["properties"]["fallbackPages"] == [2]
+    assert entries(returned)[FILE_A]["fallbackPages"] == [2]
     assert redis.values == {}
 
     def fail(path, mode):
@@ -564,6 +643,17 @@ def test_convert_without_an_ap(client, moma):
 
     response = client.post("/documents/convert", headers=auth(), json={"fileObjectIds": [FILE_B]})
     assert response.status_code == 404
+
+
+def test_convert_reports_a_non_pdf_on_the_file(client, moma):
+    moma.add_pdf(FILE_B, f"s3://dataset/{DATASET}/notes.csv", encoding="text/csv")
+    response = client.post("/documents/convert", headers=auth(),
+                           json={"fileObjectIds": [FILE_A, FILE_B], "mode": "fast"})
+    assert response.status_code == 200
+    first, second = response.json()["files"]
+    assert first["markdown"] and first["error"] is None
+    assert second["fileObjectId"] == FILE_B and second["markdown"] is None
+    assert "not a PDF" in second["error"] and second["sha256"] is None
 
 
 @pytest.mark.parametrize("body", [{}, {"fileObjectIds": []}, {"fileObjectIds": [FILE_A], "mode": "turbo"},

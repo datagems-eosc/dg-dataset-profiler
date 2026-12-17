@@ -76,12 +76,12 @@ The HTTP status stays the main signal: `400`/`422` invalid request, `401` missin
 | `FILE_OBJECT_ACCESS_DENIED` | 403 | user | MoMa refused the caller access to the FileObject. MoMa's error, if any, is in `causes`. | Ask for access to the dataset. |
 | `DATASET_GRANT_REQUIRED` | 403 | user | The caller lacks the context grant this endpoint needs on the dataset of a requested file: `dg_ds-download` for `/documents/convert`, `dg_ds-search` for `/documents/convert4ap`. `context` has `grant` and the `datasetIds` without it. Callers with `dg_admin`, `dg_system` or `dg_dataset-curator` are not checked. | Ask the dataset's owner for the grant. |
 | `NOT_A_FILE_OBJECT` | 400 | user | The id names a node that is not a `cr:FileObject`. | Send the id of a FileObject. |
-| `NOT_A_PDF` | 400 | user | The FileObject is not a PDF; only PDFs are converted. | Send PDF FileObjects only. |
+| `NOT_A_PDF` | (file) | user | The FileObject is not a PDF; only PDFs are converted. Reported on that file only (see below). | Nothing, or send PDF FileObjects only. |
 | `FILE_NOT_ON_STORAGE` | 400 | user | The FileObject's `contentUrl` is not a file on the dataset storage, or lies outside it. | Only files uploaded to a DataGEMS dataset can be converted. |
 | `FILE_NOT_IN_DATASET` | 400 | user | The FileObject is not a file of the named dataset. | Name the dataset that holds the file, or leave the dataset out. |
 | `FILE_MISSING_ON_STORAGE` | 404 | user | The FileObject's file is missing on the dataset storage. | Report it: the dataset's files are incomplete. |
-| `PDF_UNREADABLE` | 400 | user | The PDF cannot be opened. | Check the file; it may be damaged or encrypted. |
-| `PDF_TOO_MANY_PAGES` | 400 | user | The PDF has more pages than `DOCUMENT_MAX_PAGES`. `context` has `pages` and `maxPages`. | Split the document. |
+| `PDF_UNREADABLE` | (file) | user | The PDF cannot be opened. Reported on that file only (see below). | Check the file; it may be damaged or encrypted. |
+| `PDF_TOO_MANY_PAGES` | (file) | user | The PDF has more pages than `DOCUMENT_MAX_PAGES`. Reported on that file only (see below). | Split the document. |
 | `CONVERSION_TIMEOUT` | 504 | user | The conversion takes longer than the request timeout (`context.timeoutSeconds`). It goes on and fills the cache. | Retry later: finished files are then served from the cache. |
 | `MOMA_UNREACHABLE` | 424 | system | MoMa could not be reached to look the FileObjects up. | Retry shortly. |
 | `MOMA_ERROR` | 424 | system | MoMa answered with an error or an unreadable answer. `causes` holds MoMa's error. | See `causes`; retry if MoMa was unavailable. |
@@ -89,7 +89,7 @@ The HTTP status stays the main signal: `400`/`422` invalid request, `401` missin
 | `GATEWAY_ERROR` | 424 | system | The Gateway answered the grant check with an error or an unreadable answer. `causes` holds the Gateway's error. | See `causes`; retry if the Gateway was unavailable. |
 | `RAY_UNAVAILABLE` | 503 | system | As for `/profiler`. | Retry shortly. |
 
-A file whose conversion fails on the vision model's side does not fail the request: the error is reported on that file only, in its Markdown `ResultType` node (`convert4ap`) or its `error` field (`convert`).
+A file that cannot be converted does not fail the request: a file that is not a PDF (`NOT_A_PDF`), cannot be opened (`PDF_UNREADABLE`), has too many pages (`PDF_TOO_MANY_PAGES`), or that the vision model could not transcribe at all. The request answers 200, and the file's message is in its entry's `error`: in the `value` list of the Markdown `ResultType` node (`convert4ap`), or in `files` (`convert`). The other files are converted.
 
 ## Job Status Codes
 

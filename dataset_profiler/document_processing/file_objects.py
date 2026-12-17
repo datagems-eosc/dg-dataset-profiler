@@ -14,6 +14,11 @@ module, so everything about resolution stays here.
 * Lookup is in two steps, so that the caller's dataset grant is checked
   (``dataset_grants``) after the file's dataset is known and before the file
   is read: ``locate_file_object``, then ``read_located``.
+* A file that is not a PDF, cannot be opened or has too many pages is a problem
+  of that file only (``FILE_ERROR_CODES``): it is returned on the file, and the
+  caller reports it on that file while the other files are converted. It is
+  still located first, so its dataset and the caller's grant are checked like
+  any other file's. Every other problem fails the request.
 """
 
 import os
@@ -38,6 +43,9 @@ MOMA_SOURCE = "moma-management"
 PDF_MIME_TYPE = "application/pdf"
 FILE_OBJECT_LABEL = "cr:FileObject"
 
+# Problems of one file: reported on that file, and the other files are still converted.
+FILE_ERROR_CODES = frozenset({"NOT_A_PDF", "PDF_UNREADABLE", "PDF_TOO_MANY_PAGES"})
+
 
 class FileObjectError(ServiceError):
     """A FileObject that cannot be converted: an error code of ``dataset_profiler.errors``."""
@@ -50,15 +58,20 @@ class LocatedFile:
     # The dataset folder the file lies in, or None when it is not a dataset id.
     dataset_id: Optional[str]
     recorded_sha256: Optional[str] = None
+    # Set when the file cannot be converted (a FILE_ERROR_CODES error); it is then not read.
+    error: Optional[FileObjectError] = None
 
 
 @dataclass
 class ResolvedFile:
     file_object_id: str
     path: str
-    pages: int
+    pages: Optional[int]
     # Of the file's bytes, not the node's property: a profile can be stale.
-    sha256: str
+    # None when the file was not read (not a PDF).
+    sha256: Optional[str]
+    # Set when this file cannot be converted (a FILE_ERROR_CODES error).
+    error: Optional[FileObjectError] = None
 
 
 def moma_api_url() -> str:
@@ -128,21 +141,30 @@ def _json_or_none(response: requests.Response):
         return None
 
 
-def check_pdf(file_object_id: str, node: dict) -> str:
-    """The node's contentUrl, or 400 unless the node is a PDF FileObject."""
+def content_url_of(file_object_id: str, node: dict) -> str:
+    """The FileObject's contentUrl; 400 unless the node is a FileObject with one."""
     if FILE_OBJECT_LABEL not in (node.get("labels") or []):
         raise FileObjectError("NOT_A_FILE_OBJECT", f"Node {file_object_id} is not a FileObject",
                               context={"fileObjectId": file_object_id})
-    properties = node.get("properties") or {}
-    content_url = properties.get("contentUrl")
-    encoding = properties.get("encodingFormat")
-    if (encoding != PDF_MIME_TYPE or not isinstance(content_url, str)
-            or not content_url.lower().endswith(".pdf")):
-        raise FileObjectError(
-            "NOT_A_PDF", f"FileObject {file_object_id} is not a PDF (encodingFormat {encoding!r}); "
-                         f"only PDFs are converted",
-            context={"fileObjectId": file_object_id, "encodingFormat": encoding})
+    content_url = (node.get("properties") or {}).get("contentUrl")
+    if not isinstance(content_url, str) or not content_url:
+        raise FileObjectError("FILE_NOT_ON_STORAGE",
+                              f"FileObject {file_object_id} has no file on the dataset storage",
+                              context={"fileObjectId": file_object_id})
     return content_url
+
+
+def not_a_pdf(file_object_id: str, node: dict) -> Optional[FileObjectError]:
+    """The NOT_A_PDF error of a FileObject that is not a PDF, or None for a PDF."""
+    properties = node.get("properties") or {}
+    encoding = properties.get("encodingFormat")
+    content_url = properties.get("contentUrl")
+    if encoding == PDF_MIME_TYPE and isinstance(content_url, str) and content_url.lower().endswith(".pdf"):
+        return None
+    return FileObjectError(
+        "NOT_A_PDF", f"FileObject {file_object_id} is not a PDF (encodingFormat {encoding!r}); "
+                     f"only PDFs are converted",
+        context={"fileObjectId": file_object_id, "encodingFormat": encoding})
 
 
 def _under(path: str, folder: str) -> bool:
@@ -240,17 +262,36 @@ def dataset_of(path: str) -> Optional[str]:
 def locate_file_object(file_object_id: str, token: Optional[str],
                        dataset_id: Optional[str] = None,
                        correlation_id: Optional[str] = None) -> LocatedFile:
-    """Look the FileObject up in MoMa: its PDF's local path and dataset. Blocking."""
+    """Look the FileObject up in MoMa: its file's local path and dataset. Blocking.
+
+    A file that is not a PDF is located all the same, so that its dataset is
+    checked, and carries its NOT_A_PDF error.
+    """
     node = fetch_node(file_object_id, token, correlation_id)
-    content_url = check_pdf(file_object_id, node)
+    content_url = content_url_of(file_object_id, node)
     path = local_path(file_object_id, content_url, dataset_id)
     return LocatedFile(file_object_id=file_object_id, path=path, dataset_id=dataset_of(path),
-                       recorded_sha256=(node.get("properties") or {}).get("sha256"))
+                       recorded_sha256=(node.get("properties") or {}).get("sha256"),
+                       error=not_a_pdf(file_object_id, node))
 
 
 def read_located(located: LocatedFile) -> ResolvedFile:
-    """Open the located PDF: pages and content hash. Blocking: run it in a thread."""
-    pages, sha256 = inspect_pdf(located.file_object_id, located.path)
+    """Open the located PDF: pages and content hash. Blocking: run it in a thread.
+
+    A file that cannot be converted (FILE_ERROR_CODES) is returned with its
+    error; every other problem is raised.
+    """
+    if located.error is not None:
+        return ResolvedFile(file_object_id=located.file_object_id, path=located.path,
+                            pages=None, sha256=None, error=located.error)
+    try:
+        pages, sha256 = inspect_pdf(located.file_object_id, located.path)
+    except FileObjectError as e:
+        if e.code not in FILE_ERROR_CODES:
+            raise
+        sha256 = file_sha256(located.path) if os.path.isfile(located.path) else None
+        return ResolvedFile(file_object_id=located.file_object_id, path=located.path,
+                            pages=None, sha256=sha256, error=e)
     if located.recorded_sha256 and located.recorded_sha256 != sha256:
         logger.warning("FileObject content differs from its profile's sha256",
                        file_object_id=located.file_object_id,

@@ -95,7 +95,7 @@
         "type": "object"
       },
       "ConvertedFile": {
-        "description": "One converted FileObject: its Markdown, or the error.\n\n## Attributes\n* **fileObjectId**: the FileObject\n* **markdown**: the document as Markdown, with LaTeX math in quality mode\n* **pages**: number of pages\n* **model**: the vision model, or \"\" in fast mode\n* **fallbackPages**: pages that kept the PDF's text layer after the vision model failed on them\n* **sha256**: of the file's content\n* **error**: why the conversion failed, or null",
+        "description": "One converted FileObject: its Markdown, or the error.\n\n## Attributes\n* **fileObjectId**: the FileObject\n* **markdown**: the document as Markdown, with LaTeX math in quality mode\n* **pages**: number of pages\n* **model**: the vision model, or \"\" in fast mode\n* **fallbackPages**: pages that kept the PDF's text layer after the vision model failed on them\n* **sha256**: of the file's content, or null when the file was not read (not a PDF)\n* **error**: why the file could not be converted, or null",
         "properties": {
           "error": {
             "anyOf": [
@@ -153,13 +153,19 @@
             "title": "Pages"
           },
           "sha256": {
-            "title": "Sha256",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256"
           }
         },
         "required": [
-          "fileObjectId",
-          "sha256"
+          "fileObjectId"
         ],
         "title": "ConvertedFile",
         "type": "object"
@@ -658,7 +664,7 @@
     },
     "/documents/convert": {
       "post": {
-        "description": "Convert PDF FileObjects to Markdown without an Analytical Pattern.\n\nSame lookup, conversion, cache and errors as /documents/convert4ap.\n\n## Errors\n* **400**: a FileObject is not a PDF, cannot be opened, has more than\n  DOCUMENT_MAX_PAGES pages, or lies outside the dataset storage or the named dataset\n* **401** / **403**: missing or invalid token, missing role, or MoMa refused access\n* **404**: a FileObject is unknown or not visible to the caller, or its file is\n  missing on storage\n* **422**: malformed request or AP, or more than DOCUMENT_MAX_FILES files\n* **424**: MoMa unreachable or failing\n* **503**: Ray, the identity provider or the dataset storage unavailable\n* **504**: DOCUMENT_REQUEST_TIMEOUT_SECONDS (240) exceeded. The conversion goes\n  on and fills the cache, so a retry is answered from it\n\nErrors are DataGEMS error objects (`source`, `code`, `visibility`, `message`,\n`context`, `correlationId`, `causes`); MoMa's own error is in `causes`. The\ncodes are listed under Status & Error Codes in the documentation.\n\nThe first failing FileObject, in request order, gives the error. A conversion\nthat fails on the vision model's side (every page failed) does not fail the\nrequest: it is reported on that file only.",
+        "description": "Convert PDF FileObjects to Markdown without an Analytical Pattern.\n\nSame lookup, conversion, cache and errors as /documents/convert4ap, but the\nMarkdown goes back to the caller, so the caller needs `dg_ds-download` on the\ndataset of every file (or `dg_admin`, `dg_system`, `dg_dataset-curator`).\n\n## Errors\nA file that cannot be converted does not fail the request: it gets an `error`\non that file only, and the other files are converted. That is a file that is\nnot a PDF (NOT_A_PDF), cannot be opened (PDF_UNREADABLE), has more than\nDOCUMENT_MAX_PAGES pages (PDF_TOO_MANY_PAGES), or that the vision model could\nnot transcribe at all. Everything else fails the request:\n\n* **400**: a node is not a FileObject, or a file lies outside the dataset\n  storage or the named dataset\n* **401** / **403**: missing or invalid token, missing role, missing grant on\n  a file's dataset (DATASET_GRANT_REQUIRED), or MoMa refused access\n* **404**: a FileObject is unknown or not visible to the caller, or its file is\n  missing on storage\n* **422**: malformed request or AP, or more than DOCUMENT_MAX_FILES files\n* **424**: MoMa or the Gateway (grant check) unreachable or failing\n* **503**: Ray, the identity provider or the dataset storage unavailable\n* **504**: DOCUMENT_REQUEST_TIMEOUT_SECONDS (240) exceeded. The conversion goes\n  on and fills the cache, so a retry is answered from it\n\nErrors are DataGEMS error objects (`source`, `code`, `visibility`, `message`,\n`context`, `correlationId`, `causes`); MoMa's own error is in `causes`. The\ncodes are listed under Status & Error Codes in the documentation.\n\nThe first failing FileObject, in request order, gives the error.",
         "operationId": "convert_documents_convert_post",
         "requestBody": {
           "content": {
@@ -715,7 +721,7 @@
     },
     "/documents/convert4ap": {
       "post": {
-        "description": "The document conversion operator of an Analytical Pattern.\n\nReads the `Document_Convert_Operator` node, its `mode` (\"quality\", the\ndefault, or \"fast\") and the `cr:FileObject` nodes it takes as `input` (only\ntheir ids are used). Fills the Markdown `ResultType` node of each file,\nthe operator's `output` with properties `name` \"markdown\" and\n`fileObjectId`:\n\n* `value`: the Markdown; `pages`; `model`; `fallbackPages` (pages that kept\n  the PDF's text layer after the vision model failed on them); `sha256` of\n  the file;\n* or `error`, when that file's conversion failed.\n\nEvery other node, edge and property is returned unchanged. When the AP has\nan `sc:Dataset` node (the one distributing the files, or its only one), the\nfiles must belong to that dataset.\n\n## Errors\n* **400**: a FileObject is not a PDF, cannot be opened, has more than\n  DOCUMENT_MAX_PAGES pages, or lies outside the dataset storage or the named dataset\n* **401** / **403**: missing or invalid token, missing role, or MoMa refused access\n* **404**: a FileObject is unknown or not visible to the caller, or its file is\n  missing on storage\n* **422**: malformed request or AP, or more than DOCUMENT_MAX_FILES files\n* **424**: MoMa unreachable or failing\n* **503**: Ray, the identity provider or the dataset storage unavailable\n* **504**: DOCUMENT_REQUEST_TIMEOUT_SECONDS (240) exceeded. The conversion goes\n  on and fills the cache, so a retry is answered from it\n\nErrors are DataGEMS error objects (`source`, `code`, `visibility`, `message`,\n`context`, `correlationId`, `causes`); MoMa's own error is in `causes`. The\ncodes are listed under Status & Error Codes in the documentation.\n\nThe first failing FileObject, in request order, gives the error. A conversion\nthat fails on the vision model's side (every page failed) does not fail the\nrequest: it is reported on that file only.",
+        "description": "The document conversion operator of an Analytical Pattern, as the AP Generator\nbuilds it: the body is the plan, `{ap, state}`.\n\nReads the `Document_Convert_Operator` node. Its inputs come from\n`state[<operator id>].inputs` first, else from the AP:\n\n* `mode`: \"quality\" (the default) or \"fast\"; else the operator's `mode` property;\n* `fileObjectIds`: the files to convert; else the ids of the `cr:FileObject`\n  nodes linked to the operator by `input`;\n* `datasetId`: optional, the files must then belong to it; else the\n  `sc:Dataset` node distributing the files, or the AP's only one.\n\nFills the Markdown `ResultType` node, the operator's `output` with property\n`name` \"markdown\", which the AP Generator creates between this operator and\nthe next one. Its `value` becomes a list with one entry per file, in request\norder:\n\n* `{fileObjectId, markdown, pages, model, fallbackPages, sha256}`:\n  `fallbackPages` lists the pages that kept the PDF's text layer after the\n  vision model failed on them;\n* or `{fileObjectId, error, sha256}`, when that file could not be converted\n  (`sha256` is left out when the file was not read).\n\nThe caller needs `dg_ds-search` on the dataset of every file (keyword\nmatching searches the content; the user does not get the document), unless\nit holds `dg_admin`, `dg_system` or `dg_dataset-curator`.\n\nEvery other node, edge and property, and `state`, is returned unchanged.\n\n## Errors\nA file that cannot be converted does not fail the request: it gets an `error`\non that file only, and the other files are converted. That is a file that is\nnot a PDF (NOT_A_PDF), cannot be opened (PDF_UNREADABLE), has more than\nDOCUMENT_MAX_PAGES pages (PDF_TOO_MANY_PAGES), or that the vision model could\nnot transcribe at all. Everything else fails the request:\n\n* **400**: a node is not a FileObject, or a file lies outside the dataset\n  storage or the named dataset\n* **401** / **403**: missing or invalid token, missing role, missing grant on\n  a file's dataset (DATASET_GRANT_REQUIRED), or MoMa refused access\n* **404**: a FileObject is unknown or not visible to the caller, or its file is\n  missing on storage\n* **422**: malformed request or AP, or more than DOCUMENT_MAX_FILES files\n* **424**: MoMa or the Gateway (grant check) unreachable or failing\n* **503**: Ray, the identity provider or the dataset storage unavailable\n* **504**: DOCUMENT_REQUEST_TIMEOUT_SECONDS (240) exceeded. The conversion goes\n  on and fills the cache, so a retry is answered from it\n\nErrors are DataGEMS error objects (`source`, `code`, `visibility`, `message`,\n`context`, `correlationId`, `causes`); MoMa's own error is in `causes`. The\ncodes are listed under Status & Error Codes in the documentation.\n\nThe first failing FileObject, in request order, gives the error.",
         "operationId": "convert4ap_documents_convert4ap_post",
         "requestBody": {
           "content": {
@@ -734,18 +740,18 @@
                           "to": "a3e5d9c2-71f4-4b8e-8c0a-5e2b9d4f6c11"
                         },
                         {
-                          "from": "0c9b7e65-2f3a-4d18-b6e4-9a1c5d7e8f12",
+                          "from": "6f1c2a4e-0b7d-4c1e-9a52-3d1f0e8b7a10",
                           "labels": [
-                            "distribution"
+                            "consist_of"
                           ],
-                          "to": "5b2d8f17-9c4e-4a63-8d1b-7e0f2a6c9d13"
+                          "to": "b1c2d3e4-f5a6-4b7c-8d9e-0f1a2b3c4d5e"
                         },
                         {
-                          "from": "a3e5d9c2-71f4-4b8e-8c0a-5e2b9d4f6c11",
+                          "from": "b1c2d3e4-f5a6-4b7c-8d9e-0f1a2b3c4d5e",
                           "labels": [
-                            "input"
+                            "follows"
                           ],
-                          "to": "5b2d8f17-9c4e-4a63-8d1b-7e0f2a6c9d13"
+                          "to": "a3e5d9c2-71f4-4b8e-8c0a-5e2b9d4f6c11"
                         },
                         {
                           "from": "a3e5d9c2-71f4-4b8e-8c0a-5e2b9d4f6c11",
@@ -753,6 +759,13 @@
                             "output"
                           ],
                           "to": "e7a4c1b9-3d6f-4e2a-9b5c-1f8d0e6a7b14"
+                        },
+                        {
+                          "from": "e7a4c1b9-3d6f-4e2a-9b5c-1f8d0e6a7b14",
+                          "labels": [
+                            "input"
+                          ],
+                          "to": "b1c2d3e4-f5a6-4b7c-8d9e-0f1a2b3c4d5e"
                         }
                       ],
                       "nodes": [
@@ -762,7 +775,7 @@
                             "Analytical_Pattern"
                           ],
                           "properties": {
-                            "name": "MathE document keywords"
+                            "name": "Document keywords"
                           }
                         },
                         {
@@ -772,33 +785,69 @@
                             "Operator"
                           ],
                           "properties": {
+                            "inputs": [
+                              {
+                                "name": "fileObjectIds",
+                                "type": "array",
+                                "wiring": "parameter"
+                              },
+                              {
+                                "name": "datasetId",
+                                "type": "string",
+                                "wiring": "parameter"
+                              }
+                            ],
                             "mode": "quality",
-                            "name": "Convert to Markdown"
+                            "name": "Convert to Markdown",
+                            "outputs": [
+                              {
+                                "name": "markdown",
+                                "type": "array"
+                              }
+                            ]
                           }
                         },
                         {
-                          "id": "0c9b7e65-2f3a-4d18-b6e4-9a1c5d7e8f12",
+                          "id": "b1c2d3e4-f5a6-4b7c-8d9e-0f1a2b3c4d5e",
                           "labels": [
-                            "sc:Dataset"
-                          ]
-                        },
-                        {
-                          "id": "5b2d8f17-9c4e-4a63-8d1b-7e0f2a6c9d13",
-                          "labels": [
-                            "cr:FileObject"
-                          ]
+                            "Keyword_Matching_Operator",
+                            "Operator"
+                          ],
+                          "properties": {
+                            "method": "hybrid",
+                            "name": "Keyword matching"
+                          }
                         },
                         {
                           "id": "e7a4c1b9-3d6f-4e2a-9b5c-1f8d0e6a7b14",
                           "labels": [
-                            "ResultType"
+                            "ResultType",
+                            "array"
                           ],
                           "properties": {
-                            "fileObjectId": "5b2d8f17-9c4e-4a63-8d1b-7e0f2a6c9d13",
                             "name": "markdown"
                           }
                         }
                       ]
+                    },
+                    "state": {
+                      "a3e5d9c2-71f4-4b8e-8c0a-5e2b9d4f6c11": {
+                        "inputs": {
+                          "datasetId": "0c9b7e65-2f3a-4d18-b6e4-9a1c5d7e8f12",
+                          "fileObjectIds": [
+                            "5b2d8f17-9c4e-4a63-8d1b-7e0f2a6c9d13"
+                          ]
+                        }
+                      },
+                      "b1c2d3e4-f5a6-4b7c-8d9e-0f1a2b3c4d5e": {
+                        "inputs": {
+                          "candidates": [
+                            "Integration",
+                            "Partial fractions"
+                          ],
+                          "k": 10
+                        }
+                      }
                     }
                   }
                 ],
@@ -824,18 +873,18 @@
                         "to": "a3e5d9c2-71f4-4b8e-8c0a-5e2b9d4f6c11"
                       },
                       {
-                        "from": "0c9b7e65-2f3a-4d18-b6e4-9a1c5d7e8f12",
+                        "from": "6f1c2a4e-0b7d-4c1e-9a52-3d1f0e8b7a10",
                         "labels": [
-                          "distribution"
+                          "consist_of"
                         ],
-                        "to": "5b2d8f17-9c4e-4a63-8d1b-7e0f2a6c9d13"
+                        "to": "b1c2d3e4-f5a6-4b7c-8d9e-0f1a2b3c4d5e"
                       },
                       {
-                        "from": "a3e5d9c2-71f4-4b8e-8c0a-5e2b9d4f6c11",
+                        "from": "b1c2d3e4-f5a6-4b7c-8d9e-0f1a2b3c4d5e",
                         "labels": [
-                          "input"
+                          "follows"
                         ],
-                        "to": "5b2d8f17-9c4e-4a63-8d1b-7e0f2a6c9d13"
+                        "to": "a3e5d9c2-71f4-4b8e-8c0a-5e2b9d4f6c11"
                       },
                       {
                         "from": "a3e5d9c2-71f4-4b8e-8c0a-5e2b9d4f6c11",
@@ -843,6 +892,13 @@
                           "output"
                         ],
                         "to": "e7a4c1b9-3d6f-4e2a-9b5c-1f8d0e6a7b14"
+                      },
+                      {
+                        "from": "e7a4c1b9-3d6f-4e2a-9b5c-1f8d0e6a7b14",
+                        "labels": [
+                          "input"
+                        ],
+                        "to": "b1c2d3e4-f5a6-4b7c-8d9e-0f1a2b3c4d5e"
                       }
                     ],
                     "nodes": [
@@ -852,7 +908,7 @@
                           "Analytical_Pattern"
                         ],
                         "properties": {
-                          "name": "MathE document keywords"
+                          "name": "Document keywords"
                         }
                       },
                       {
@@ -862,33 +918,69 @@
                           "Operator"
                         ],
                         "properties": {
+                          "inputs": [
+                            {
+                              "name": "fileObjectIds",
+                              "type": "array",
+                              "wiring": "parameter"
+                            },
+                            {
+                              "name": "datasetId",
+                              "type": "string",
+                              "wiring": "parameter"
+                            }
+                          ],
                           "mode": "quality",
-                          "name": "Convert to Markdown"
+                          "name": "Convert to Markdown",
+                          "outputs": [
+                            {
+                              "name": "markdown",
+                              "type": "array"
+                            }
+                          ]
                         }
                       },
                       {
-                        "id": "0c9b7e65-2f3a-4d18-b6e4-9a1c5d7e8f12",
+                        "id": "b1c2d3e4-f5a6-4b7c-8d9e-0f1a2b3c4d5e",
                         "labels": [
-                          "sc:Dataset"
-                        ]
-                      },
-                      {
-                        "id": "5b2d8f17-9c4e-4a63-8d1b-7e0f2a6c9d13",
-                        "labels": [
-                          "cr:FileObject"
-                        ]
+                          "Keyword_Matching_Operator",
+                          "Operator"
+                        ],
+                        "properties": {
+                          "method": "hybrid",
+                          "name": "Keyword matching"
+                        }
                       },
                       {
                         "id": "e7a4c1b9-3d6f-4e2a-9b5c-1f8d0e6a7b14",
                         "labels": [
-                          "ResultType"
+                          "ResultType",
+                          "array"
                         ],
                         "properties": {
-                          "fileObjectId": "5b2d8f17-9c4e-4a63-8d1b-7e0f2a6c9d13",
                           "name": "markdown"
                         }
                       }
                     ]
+                  },
+                  "state": {
+                    "a3e5d9c2-71f4-4b8e-8c0a-5e2b9d4f6c11": {
+                      "inputs": {
+                        "datasetId": "0c9b7e65-2f3a-4d18-b6e4-9a1c5d7e8f12",
+                        "fileObjectIds": [
+                          "5b2d8f17-9c4e-4a63-8d1b-7e0f2a6c9d13"
+                        ]
+                      }
+                    },
+                    "b1c2d3e4-f5a6-4b7c-8d9e-0f1a2b3c4d5e": {
+                      "inputs": {
+                        "candidates": [
+                          "Integration",
+                          "Partial fractions"
+                        ],
+                        "k": 10
+                      }
+                    }
                   }
                 },
                 "schema": {}
