@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.2.0
 
 ### Changed: `convert4ap` takes the AP Generator's AP, and fails per file
 
